@@ -1,0 +1,97 @@
+{
+  "project_title": "AI-Powered Universal AutoML & AutoAnalytics Dashboard",
+  "app_type": "dashboard",
+  "archetype": "ARCHETYPE 2 & 4 HYBRID - TACTICAL DATA COMMAND CENTER",
+  "implementation_notes": [
+    "NOTE ON FILE EXTENSIONS: UI components are implemented in TypeScript React (.tsx) with strict typing.",
+    "MUST include 'data-testid' on ALL interactive elements (buttons, inputs, select dropdowns, tabs, table rows, file upload dropzone, chart widgets, filter toggles) and key metric cards (e.g. data-testid='data-quality-score-card', data-testid='upload-csv-input').",
+    "Never rely on transparent backgrounds for dropdown menus, fixed headers, or modal overlays. Always use solid or blurred backdrop surfaces (e.g. bg-slate-950/90 backdrop-blur-md border border-slate-800).",
+    "Provide high density, cardless or ultra-crisp bordered containers with subtle grid strokes, high visual contrast, and immediate interactive feedback on file upload.",
+    "Implement interactive instant analytics preview upon CSV upload or selecting sample datasets (Healthcare, Financial, E-Commerce, IoT/Sensors, Time-Series)."
+  ],
+  "design_principles": {
+    "anti_slop": "Avoid generic light blue rounded cards and centered simple text. Use high-contrast dark tactical surfaces (slate-950/obsidian), sharp or subtle 6px rounded edges, neon/cyan kinetic accents, and dense data density.",
+    "spacing": "Use 2-3x generous internal padding in containers (p-6, p-8) with subtle 1px slate-800 borders to prevent text collision. Use tight gaps (gap-4, gap-6) for grid dashboards.",
+    "transitions": "DO NOT apply universal 'transition: all'. Explicitly define property transitions like 'transition-colors duration-200' or 'transition-transform duration-150'.",
+    "text_alignment": "Do NOT center align body text or main containers. Use clean left alignment for metrics, tables, and analytical summaries.",
+    "data_test_ids": "Mandatory 'data-testid' attribute in kebab-case on all action buttons, file dropzone, filter inputs, tab triggers, modal buttons, and data cards.",
+    "forbidden_colors": ["#1B93A4", "#7351B7"],
+    "forbidden_fonts": ["Space Grotesk", "Inter (for headlines)"]
+  },
+  "colors": {
+    "theme": "Dark Command Center (Obsidian & Slate)",
+    "background": "#030712",
+    "surface": "#0f172a",
+    "surface_secondary": "#1e293b",
+    "border": "#334155",
+    "border_highlight": "#475569",
+    "text_primary": "#f8fafc",
+    "text_secondary": "#94a3b8",
+    "text_muted": "#64748b",
+    "primary_accent": "#00f2fe",
+    "secondary_accent": "#6366f1",
+    "success": "#10b981",
+    "warning": "#f59e0b",
+    "danger": "#ef4444",
+    "charts": {
+      "series_1": "#00f2fe",
+      "series_2": "#6366f1",
+      "series_3": "#ec4899",
+      "series_4": "#10b981",
+      "series_5": "#f59e0b"
+    }
+  },
+  "typography": {
+    "font_family_heading": "'Chivo', 'Outfit', sans-serif",
+    "font_family_body": "'Geist Variable', 'JetBrains Mono', monospace, sans-serif",
+    "hierarchy": {
+      "h1_hero": "text-4xl sm:text-5xl font-extrabold tracking-tight",
+      "h2_section": "text-2xl sm:text-3xl font-bold tracking-tight",
+      "h3_widget": "text-lg sm:text-xl font-semibold tracking-normal",
+      "body": "text-sm sm:text-base font-normal leading-relaxed",
+      "caption_mono": "text-xs font-mono uppercase tracking-wider text-slate-400"
+    }
+  },
+  "layout_and_grids": {
+    "spacing_scale": ["p-2", "p-4", "p-6", "p-8", "p-12"],
+    "dashboard_grid_protocol": "MODE B: High Density Grid (grid-cols-1 md:grid-cols-3 lg:grid-cols-4 gap-4)",
+    "sections": {
+      "header": "Sticky header with backdrop blur bg-slate-950/80, 1px bottom border slate-800, logo, dataset switch status, live quality indicator, CTA run AutoML",
+      "sidebar": "Fixed vertical panel with navigation items: Overview, Data Profiling, Preprocessing & Quality, Interactive EDA, AutoML & Models, AI Chatbot & Insights",
+      "hero_upload": "Drag-and-drop CSV/Excel/JSON upload banner with preset sample datasets for 1-click execution",
+      "kpi_bar": "4-column dense grid featuring Data Health Score, Missing Row %, Column Detection breakdown, Anomaly Alert count",
+      "eda_workspace": "Interactive Plotly/Recharts grid with distribution histograms, correlation heatmap, scatter matrices, box plots",
+      "automl_engine": "Model leaderboard with metrics (Accuracy, F1, RMSE, R2, ROC-AUC), hyperparameter tuning controls, and SHAP feature importance chart"
+    }
+  },
+  "components_customization": {
+    "cards": "Bordered dark slate surface (bg-slate-900/60 border border-slate-800 rounded-xl p-5 hover:border-slate-700 transition-colors)",
+    "buttons": "Pill or sharp 6px radius buttons with glow effect on primary accent (bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold px-4 py-2 shadow-[0_0_15px_rgba(0,242,254,0.3)])",
+    "tables": "Dense monospaced table headers, zebra striping on hover, pagination controls, inline data quality tag pill badges",
+    "toasts": "Sonner toasts with dark theme styling for processing status, dataset upload confirmation, and model training completion"
+  },
+  "media_assets": {
+    "dashboard_visuals": [
+      {
+        "url": "https://images.unsplash.com/photo-1551288049-bebda4e38f71?crop=entropy&cs=srgb&fm=jpg&q=85",
+        "category": "hero_background",
+        "description": "Dark analytics monitoring dashboard preview"
+      },
+      {
+        "url": "https://images.unsplash.com/photo-1526628953301-3e589a6a8b74?crop=entropy&cs=srgb&fm=jpg&q=85",
+        "category": "data_profiling",
+        "description": "High resolution data quality metrics screen"
+      },
+      {
+        "url": "https://images.unsplash.com/photo-1630531210974-dab9b07c4eff?crop=entropy&cs=srgb&fm=jpg&q=85",
+        "category": "healthcare_dataset_thumb",
+        "description": "Healthcare waveform telemetry dataset visual"
+      }
+    ]
+  },
+  "accessibility": {
+    "contrast_ratio": "APCA 4.5:1 minimum for text over dark slate surfaces",
+    "focus_states": "ring-2 ring-cyan-400 ring-offset-2 ring-offset-slate-950",
+    "data_testid_convention": "kebab-case functional identifiers (e.g. data-testid='upload-csv-button', data-testid='tab-eda', data-testid='run-model-xgb')"
+  }
+}
