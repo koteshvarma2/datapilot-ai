@@ -2,11 +2,14 @@
 ### Universal Data Analytics, AutoML, Explainable AI & MLOps Platform
 
 ![Platform](https://img.shields.io/badge/Platform-DataPilot%20AI-00f2fe?style=for-the-badge)
+![Live Demo](https://img.shields.io/badge/Live%20Demo-Render-46E3B7?style=for-the-badge&logo=render&logoColor=black)
 ![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=for-the-badge&logo=fastapi&logoColor=white)
 ![React](https://img.shields.io/badge/React%2019-20232A?style=for-the-badge&logo=react&logoColor=61DAFB)
 ![Vite](https://img.shields.io/badge/Vite-646CFF?style=for-the-badge&logo=vite&logoColor=white)
 ![Tailwind](https://img.shields.io/badge/Tailwind_CSS-38B2AC?style=for-the-badge&logo=tailwind-css&logoColor=white)
 ![Python](https://img.shields.io/badge/Python-3.13-3776AB?style=for-the-badge&logo=python&logoColor=white)
+
+> **Live App:** [https://datapilot-ai-2nhz.onrender.com/](https://datapilot-ai-2nhz.onrender.com/)
 
 > **New to this project?** This guide explains **what DataPilot AI is**, **how it works under the hood (functional principles & working process)**, its **complete architecture**, and a **step-by-step "How to Use This Project" manual** so anyone—from first-time users to engineers—can run, analyze datasets, and export complete one-by-one results immediately.
 
@@ -73,8 +76,7 @@ When you interact with DataPilot AI, data moves cleanly through these stages:
 
 ### Visual Architecture Diagrams
 
-- [Working Architecture Flowchart (Minimalist View)](docs/datapilot-architecture-flowchart.png)
-- [Working Architecture Overview (Normal / Light View)](docs/datapilot-working-architecture-normal.png)
+- [Working Architecture Flowchart (Light View)](docs/datapilot-architecture-flowchart.png)
 - [Full 4-Layer System Architecture (Dark Technical View)](docs/datapilot-architecture.png)
 
 ### System Architecture Diagram
@@ -344,6 +346,22 @@ Click **`One-Click AI Data Scientist`** in the top header to run an interactive 
 8. **Explainable AI Details** (Global SHAP ranking, Permutation Importance, single-row Waterfall breakdown, LIME local decision rules)
 9. **PyTorch Tabular Deep Learning & Strategic Business Insights** (TabularResNet, TabularMLP, TabularAutoencoder benchmarks, validation loss curve chart, anomaly summary, and all 8 ranked strategic insights)
 10. **MLOps Drift Monitoring (PSI & KS p-values), Stream Telemetry & Production REST API Endpoint**
+
+---
+
+## ☁️ Deployment (Render & Docker)
+
+DataPilot AI is configured to deploy as a **single web service** using [Dockerfile](Dockerfile) and [render.yaml](render.yaml), where FastAPI serves both `/api/*` and the built React SPA (`frontend/dist`):
+
+1. **Render Blueprint (Recommended)**:
+   - Push to GitHub, open [Render Dashboard](https://dashboard.render.com/) → **New +** → **Blueprint**, and connect this repository.
+   - Optionally set `GEMINI_API_KEY` (or leave blank and add it later in the app's Copilot bar).
+   - Click **Deploy Blueprint**.
+2. **Docker (Local or Any Cloud)**:
+   ```powershell
+   docker build -t datapilot-ai .
+   docker run -p 8000:8000 -e ENVIRONMENT=production -e AUTH_SECRET=your-secret datapilot-ai
+   ```
 
 ---
 
