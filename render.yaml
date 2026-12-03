@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: datapilot-ai
+    runtime: docker
+    plan: free
+    autoDeploy: true
+    healthCheckPath: /api/
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: CORS_ORIGINS
+        value: "*"
+      - key: AUTH_SECRET
+        generateValue: true
+      - key: USE_REAL_MONGO
+        value: "false"
+      - key: GEMINI_API_KEY
+        sync: false

@@ -1,0 +1,14 @@
+.git
+.vscode
+__pycache__
+*.pyc
+.pytest_cache
+backend/.env
+backend/.pytest_cache
+frontend/node_modules
+frontend/dist
+memory
+tests
+docs
+*.bat
+*.ps1
