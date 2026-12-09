@@ -784,10 +784,13 @@ def generate_enterprise_pdf_report(
     if resolved_insights:
         ins_rows = [hdr_row(["#", "Domain / Urgency", "Impact", "Recommendation & Action Plan"])]
         for idx, ins in enumerate(resolved_insights, start=1):
+            title_clean = str(ins.get("title") or "").replace("`", "")
+            desc_clean = str(ins.get("description") or "").replace("`", "")
+            action_clean = str(ins.get("suggested_action") or "").replace("`", "")
             detail_html = (
-                f"<b>{_safe(ins.get('title'))}</b><br/>"
-                f"{_safe(ins.get('description'))}<br/>"
-                f"<i>Action: {_safe(ins.get('suggested_action'))}</i>"
+                f"<b>{_safe(title_clean)}</b><br/>"
+                f"{_safe(desc_clean)}<br/>"
+                f"<i>Action: {_safe(action_clean)}</i>"
             )
             ins_rows.append([
                 _cell(str(idx), cell_style),

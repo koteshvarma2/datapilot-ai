@@ -23,26 +23,30 @@ def generate_business_insights(df: pd.DataFrame, target_col: Optional[str] = Non
     # 1. Value Concentration (Pareto)
     if lead_num:
         s_num = pd.to_numeric(df[lead_num], errors="coerce").dropna()
-        if not s_num.empty and float(s_num.abs().sum()) > 0:
-            top_n = max(1, len(s_num) // 5)
-            top_share = round(float(s_num.nlargest(top_n).sum() / max(1e-9, float(s_num.sum())) * 100.0), 1)
+        if not s_num.empty and float(s_num.std() or 0.0) > 1e-9:
+            # Shift to non-negative scale when data contains negatives or is z-scored (mean ~ 0)
+            s_min = float(s_num.min())
+            s_pos = (s_num - s_min) if (s_min < 0 or float(s_num.sum()) <= 0) else s_num
+            total_pos = float(s_pos.sum())
+            top_n = max(1, len(s_pos) // 5)
+            top_share = round(min(100.0, max(0.0, float(s_pos.nlargest(top_n).sum() / max(1e-9, total_pos) * 100.0))), 1)
             p75 = clean_val(s_num.quantile(0.75))
             mean_v = clean_val(s_num.mean())
             ins_1 = BusinessInsightItem(
                 category="Value Concentration",
-                title=f"Top 20% Cohort Drives {top_share}% of Total {lead_num}",
-                description=f"Across {len(s_num):,} valid records, `{lead_num}` averages {mean_v} (75th pct: {p75}). The top quintile accounts for {top_share}% of aggregate volume.",
-                impact_score=round(min(98.0, max(65.0, 55.0 + abs(top_share) * 0.45)), 1),
-                suggested_action=f"Prioritize high-leverage workflows for records exceeding {p75} in `{lead_num}`.",
+                title=f"Top 20% Cohort Drives {top_share}% of {lead_num} Range",
+                description=f"Across {len(s_num):,} valid records, {lead_num} averages {mean_v} (75th pct: {p75}). The top quintile accounts for {top_share}% of normalized volume.",
+                impact_score=round(min(98.0, max(65.0, 55.0 + top_share * 0.45)), 1),
+                suggested_action=f"Prioritize high-leverage workflows for records exceeding {p75} in {lead_num}.",
                 urgency="High" if top_share >= 35 else "Medium",
             )
         else:
             ins_1 = BusinessInsightItem(
                 category="Value Concentration",
                 title=f"Baseline Distribution Profile for {lead_num}",
-                description=f"`{lead_num}` contains {len(df):,} rows with uniform or zero-centered variance.",
+                description=f"{lead_num} contains {len(df):,} rows with uniform or zero-centered variance.",
                 impact_score=72.0,
-                suggested_action=f"Monitor `{lead_num}` thresholds as new production records arrive.",
+                suggested_action=f"Monitor {lead_num} thresholds as new production records arrive.",
                 urgency="Medium",
             )
     else:

@@ -421,11 +421,12 @@ def render_viz_chart_png(chart_id: str, chart_obj: Dict[str, Any]) -> Optional[b
                 x_cur = 0.02
                 for idx, (nm, sz, cnt) in enumerate(items):
                     w = (sz / total_sz) * 0.96
-                    rect = Rectangle((x_cur, 0.08), max(0.06, w - 0.012), 0.84, facecolor=PALETTE[idx % len(PALETTE)], edgecolor="#ffffff", linewidth=1.8, alpha=0.9)
+                    rect_w = max(0.08, w - 0.012)
+                    rect = Rectangle((x_cur, 0.08), rect_w, 0.84, facecolor=PALETTE[idx % len(PALETTE)], edgecolor="#ffffff", linewidth=1.8, alpha=0.9)
                     ax.add_patch(rect)
-                    lbl = _trim_label(nm, 11)
+                    lbl = _trim_label(nm, 9 if rect_w < 0.22 else 12)
                     sub = f"{sz:,.1f}" + (f"\n(n={cnt})" if cnt is not None else "")
-                    ax.text(x_cur + max(0.06, w - 0.012) * 0.5, 0.50, f"{lbl}\n{sub}", ha="center", va="center", fontsize=6.3, color="#ffffff", fontweight="bold")
+                    ax.text(x_cur + rect_w * 0.5, 0.50, f"{lbl}\n{sub}", ha="center", va="center", fontsize=5.4 if rect_w < 0.22 else 6.3, color="#ffffff", fontweight="bold")
                     x_cur += w
             elif chart_id == "sunburst_chart":
                 ax.axis("off")
