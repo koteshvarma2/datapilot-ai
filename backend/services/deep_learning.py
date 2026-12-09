@@ -606,7 +606,7 @@ def run_tabular_deep_learning(
     df: pd.DataFrame,
     dataset_id: Optional[str] = None,
     target_col: Optional[str] = None,
-    epochs: int = 35,
+    epochs: int = 20,
     hidden_dim: int = 64,
     learning_rate: float = 0.005,
     dropout: float = 0.15,
@@ -640,7 +640,7 @@ def run_tabular_deep_learning(
             return cached
 
     _set_deterministic_seed(42)
-    df_dl = df.sample(n=1500, random_state=42).reset_index(drop=True) if len(df) > 1500 else df
+    df_dl = df.sample(n=1000, random_state=42).reset_index(drop=True) if len(df) > 1000 else df
     X_raw, y_raw, feature_names, label_enc, prep_meta = _prepare_tabular_features(df_dl, ml_target)
 
     # Handle unsupervised / single-column datasets cleanly by projecting self-supervised target

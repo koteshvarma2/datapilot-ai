@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ChangeEvent, type DragEvent, type ReactNode, type SVGProps } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Activity,
   BarChart3,
@@ -178,6 +178,7 @@ function formatFileSize(bytes: number): string {
 }
 
 export default function Home() {
+  const queryClient = useQueryClient();
   const { theme, setTheme } = useTheme();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [profile, setProfile] = useState<DatasetProfile>(initialProfile);
@@ -201,6 +202,37 @@ export default function Home() {
       window.dispatchEvent(new Event("resize"));
     }, 220);
   };
+
+  // Prefetch modules 06-10 in background when dataset changes so tab switches are instant
+  useEffect(() => {
+    if (!profile.id) return;
+    const id = profile.id;
+    const encodedId = encodeURIComponent(id);
+    void queryClient.prefetchQuery({
+      queryKey: ["automl-run", id],
+      queryFn: () => apiGet(`/automl/latest?dataset_id=${encodedId}`),
+    });
+    void queryClient.prefetchQuery({
+      queryKey: ["xai-suite", id],
+      queryFn: () => apiGet(`/explainability/xai?dataset_id=${encodedId}`),
+    });
+    void queryClient.prefetchQuery({
+      queryKey: ["tabular-deep-learning", id],
+      queryFn: () => apiGet(`/explainability/deep-learning?dataset_id=${encodedId}`),
+    });
+    void queryClient.prefetchQuery({
+      queryKey: ["business-insights", id],
+      queryFn: () => apiGet(`/copilot/insights?dataset_id=${encodedId}`),
+    });
+    void queryClient.prefetchQuery({
+      queryKey: ["mlops-drift", id],
+      queryFn: () => apiGet(`/mlops/drift?dataset_id=${encodedId}`),
+    });
+    void queryClient.prefetchQuery({
+      queryKey: ["mlops-deployments"],
+      queryFn: () => apiGet("/mlops/deployments"),
+    });
+  }, [profile.id, queryClient]);
 
   // Analyze file upload mutation (supports chunked streaming up to 2 GB and .R/.RDS/.RData)
   const analyzeMutation = useMutation({

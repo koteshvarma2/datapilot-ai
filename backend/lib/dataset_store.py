@@ -9,11 +9,17 @@ _LATEST_DATASET_ID: Optional[str] = None
 _MAX_STORED_DATASETS = 6
 _SEED_LOCK = threading.Lock()
 _DEFAULT_LOADER: Optional[Callable[[], None]] = None
+_PREWARM_HOOK: Optional[Callable[[str, pd.DataFrame, Dict[str, Any]], None]] = None
 
 
 def register_default_loader(loader: Callable[[], None]) -> None:
     global _DEFAULT_LOADER
     _DEFAULT_LOADER = loader
+
+
+def register_prewarm_hook(hook: Callable[[str, pd.DataFrame, Dict[str, Any]], None]) -> None:
+    global _PREWARM_HOOK
+    _PREWARM_HOOK = hook
 
 
 def _ensure_default_loaded(dataset_id: Optional[str]) -> None:
@@ -39,6 +45,8 @@ def store_dataframe(dataset_id: str, df: pd.DataFrame, profile_dict: Dict[str, A
     _DATAFRAMES[dataset_id] = df.copy()
     _PROFILES[dataset_id] = profile_dict
     _LATEST_DATASET_ID = dataset_id
+    if _PREWARM_HOOK is not None:
+        _PREWARM_HOOK(dataset_id, _DATAFRAMES[dataset_id], profile_dict)
 
 
 def get_dataframe(dataset_id: Optional[str] = None) -> Optional[pd.DataFrame]:

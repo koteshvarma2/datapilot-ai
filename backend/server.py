@@ -26,7 +26,7 @@ from routers.reports import router as reports_router
 from routers.mlops import router as mlops_router
 
 from lib.db import db, ensure_indexes
-from lib.dataset_store import register_default_loader, store_dataframe
+from lib.dataset_store import register_default_loader, register_prewarm_hook, store_dataframe
 from services.profiler import profile_dataframe
 import pandas as pd
 
@@ -45,7 +45,40 @@ def _seed_default_healthcare() -> None:
         store_dataframe("preview-healthcare-cohort", df, profile.model_dump())
 
 
+def _prewarm_dataset_engines(dataset_id: str, df: pd.DataFrame, profile_dict: dict) -> None:
+    """Pre-warms AutoML, XAI, and Tabular DL caches in a background daemon thread."""
+    if os.environ.get("DATAPILOT_DISABLE_PREWARM") == "1":
+        return
+
+    import threading
+    from routers.automl import cache_automl_run, get_cached_automl_run
+    from routers.explainability import get_cached_xai_for_df
+    from services.automl_engine import run_automl_pipeline
+    from services.deep_learning import get_cached_tabular_dl, run_tabular_deep_learning
+
+    def _worker() -> None:
+        target_col = profile_dict.get("suggested_target")
+        try:
+            if get_cached_automl_run(dataset_id) is None:
+                run_res = run_automl_pipeline(df, target_col)
+                cache_automl_run(dataset_id, run_res)
+        except Exception:
+            pass
+        try:
+            get_cached_xai_for_df(dataset_id, df, target_col)
+        except Exception:
+            pass
+        try:
+            if get_cached_tabular_dl(dataset_id) is None:
+                run_tabular_deep_learning(df, dataset_id=dataset_id, target_col=target_col)
+        except Exception:
+            pass
+
+    threading.Thread(target=_worker, daemon=True, name=f"prewarm-{dataset_id[:12]}").start()
+
+
 register_default_loader(_seed_default_healthcare)
+register_prewarm_hook(_prewarm_dataset_engines)
 
 
 @asynccontextmanager

@@ -152,7 +152,7 @@ def _resolve_ml_task(df: pd.DataFrame, problem_type: str, target_col: Optional[s
     return ("Classification", target) if 2 <= n_unique <= 25 else ("Clustering", None)
 
 
-def _sample_for_ml(df: pd.DataFrame, max_rows: int = 1500) -> pd.DataFrame:
+def _sample_for_ml(df: pd.DataFrame, max_rows: int = 800) -> pd.DataFrame:
     if len(df) <= max_rows:
         return df
     return df.sample(n=max_rows, random_state=42).reset_index(drop=True)
@@ -200,7 +200,7 @@ def run_automl_pipeline(df: pd.DataFrame, target_col: Optional[str] = None, user
     if df is None or df.empty or len(df) < 2:
         raise ValueError("Dataset requires at least 2 rows to run AutoML.")
 
-    ml_df = _sample_for_ml(df, max_rows=1500)
+    ml_df = _sample_for_ml(df, max_rows=800)
     detected_prob, auto_target, _ = detect_problem_type(ml_df)
     requested_prob = user_problem_type or detected_prob
     effective_prob, ml_target = _resolve_ml_task(ml_df, requested_prob, target_col or auto_target)
@@ -225,27 +225,27 @@ def run_automl_pipeline(df: pd.DataFrame, target_col: Optional[str] = None, user
         X_test = np.nan_to_num(split_scaler.transform(X_raw_test), nan=0.0, posinf=0.0, neginf=0.0)
 
         regressors: List[Tuple[str, Any, Dict[str, Any]]] = [
-            ("Random Forest Regressor", RandomForestRegressor(n_estimators=80, max_depth=12, random_state=42, n_jobs=1), {"n_estimators": 80, "max_depth": 12}),
-            ("Gradient Boosting Regressor", GradientBoostingRegressor(n_estimators=80, learning_rate=0.06, random_state=42), {"n_estimators": 80, "learning_rate": 0.06}),
-            ("Extra Trees Regressor", ExtraTreesRegressor(n_estimators=80, max_depth=12, random_state=42, n_jobs=1), {"n_estimators": 80, "max_depth": 12}),
+            ("Random Forest Regressor", RandomForestRegressor(n_estimators=45, max_depth=10, random_state=42, n_jobs=1), {"n_estimators": 45, "max_depth": 10}),
+            ("Gradient Boosting Regressor", GradientBoostingRegressor(n_estimators=45, learning_rate=0.08, random_state=42), {"n_estimators": 45, "learning_rate": 0.08}),
+            ("Extra Trees Regressor", ExtraTreesRegressor(n_estimators=45, max_depth=10, random_state=42, n_jobs=1), {"n_estimators": 45, "max_depth": 10}),
             ("Decision Tree Regressor", DecisionTreeRegressor(max_depth=8, random_state=42), {"max_depth": 8}),
             ("Ridge Regression", Ridge(alpha=1.0), {"alpha": 1.0}),
             ("Lasso Regression", Lasso(alpha=0.05), {"alpha": 0.05}),
             ("ElasticNet", ElasticNet(alpha=0.05, l1_ratio=0.5), {"alpha": 0.05, "l1_ratio": 0.5}),
             ("Linear Regression", LinearRegression(), {"fit_intercept": True}),
-            ("AdaBoost Regressor", AdaBoostRegressor(n_estimators=50, random_state=42), {"n_estimators": 50}),
-            ("CatBoost Regressor", HistGradientBoostingRegressor(max_iter=80, random_state=42), {"max_iter": 80}),
+            ("AdaBoost Regressor", AdaBoostRegressor(n_estimators=35, random_state=42), {"n_estimators": 35}),
+            ("CatBoost Regressor", HistGradientBoostingRegressor(max_iter=50, random_state=42), {"max_iter": 50}),
             ("SVR", SVR(C=2.0), {"C": 2.0}),
         ]
         if HAS_XGB:
-            regressors.append(("XGBoost Regressor", xgb.XGBRegressor(n_estimators=100, max_depth=5, learning_rate=0.06, random_state=42, n_jobs=1), {"n_estimators": 100, "max_depth": 5}))
+            regressors.append(("XGBoost Regressor", xgb.XGBRegressor(n_estimators=50, max_depth=5, learning_rate=0.08, random_state=42, n_jobs=1), {"n_estimators": 50, "max_depth": 5}))
         else:
-            regressors.append(("XGBoost Regressor", GradientBoostingRegressor(n_estimators=90, max_depth=5, random_state=42), {"n_estimators": 90, "max_depth": 5}))
+            regressors.append(("XGBoost Regressor", GradientBoostingRegressor(n_estimators=50, max_depth=5, random_state=42), {"n_estimators": 50, "max_depth": 5}))
 
         if HAS_LGB:
-            regressors.append(("LightGBM Regressor", lgb.LGBMRegressor(n_estimators=100, max_depth=5, learning_rate=0.06, random_state=42, verbose=-1, n_jobs=1), {"n_estimators": 100, "max_depth": 5}))
+            regressors.append(("LightGBM Regressor", lgb.LGBMRegressor(n_estimators=50, max_depth=5, learning_rate=0.08, random_state=42, verbose=-1, n_jobs=1), {"n_estimators": 50, "max_depth": 5}))
         else:
-            regressors.append(("LightGBM Regressor", HistGradientBoostingRegressor(max_iter=90, random_state=42), {"max_iter": 90}))
+            regressors.append(("LightGBM Regressor", HistGradientBoostingRegressor(max_iter=50, random_state=42), {"max_iter": 50}))
 
         for name, model, params in regressors:
             t0 = time.time()
@@ -322,38 +322,32 @@ def run_automl_pipeline(df: pd.DataFrame, target_col: Optional[str] = None, user
         X_train = np.nan_to_num(split_scaler.fit_transform(X_raw_train), nan=0.0, posinf=0.0, neginf=0.0)
         X_test = np.nan_to_num(split_scaler.transform(X_raw_test), nan=0.0, posinf=0.0, neginf=0.0)
 
-        train_classes = np.unique(y_train)
-        min_train_class = int(np.bincount(y_train).min()) if len(train_classes) >= 2 else 0
-        svm_clf: Any = (
-            CalibratedClassifierCV(SVC(C=2.0, random_state=42), ensemble=False, cv=min(3, min_train_class))
-            if min_train_class >= 2
-            else SVC(C=2.0, random_state=42)
-        )
+        svm_clf: Any = SVC(C=2.0, probability=True, random_state=42)
 
         classifiers: List[Tuple[str, Any, Dict[str, Any]]] = [
-            ("Random Forest", RandomForestClassifier(n_estimators=80, max_depth=12, random_state=42, n_jobs=1), {"n_estimators": 80, "max_depth": 12}),
-            ("Gradient Boosting", GradientBoostingClassifier(n_estimators=80, learning_rate=0.06, random_state=42), {"n_estimators": 80, "learning_rate": 0.06}),
-            ("Extra Trees", ExtraTreesClassifier(n_estimators=80, max_depth=12, random_state=42, n_jobs=1), {"n_estimators": 80, "max_depth": 12}),
-            ("Logistic Regression", LogisticRegression(max_iter=600, C=1.5), {"C": 1.5, "max_iter": 600}),
+            ("Random Forest", RandomForestClassifier(n_estimators=45, max_depth=10, random_state=42, n_jobs=1), {"n_estimators": 45, "max_depth": 10}),
+            ("Gradient Boosting", GradientBoostingClassifier(n_estimators=45, learning_rate=0.08, random_state=42), {"n_estimators": 45, "learning_rate": 0.08}),
+            ("Extra Trees", ExtraTreesClassifier(n_estimators=45, max_depth=10, random_state=42, n_jobs=1), {"n_estimators": 45, "max_depth": 10}),
+            ("Logistic Regression", LogisticRegression(max_iter=250, C=1.5), {"C": 1.5, "max_iter": 250}),
             ("Decision Tree", DecisionTreeClassifier(max_depth=8, random_state=42), {"max_depth": 8}),
-            ("AdaBoost", AdaBoostClassifier(n_estimators=50, random_state=42), {"n_estimators": 50}),
+            ("AdaBoost", AdaBoostClassifier(n_estimators=35, random_state=42), {"n_estimators": 35}),
             ("Naive Bayes", GaussianNB(), {"var_smoothing": 1e-9}),
-            ("Support Vector Machine", svm_clf, {"kernel": "rbf", "C": 2.0, "calibrated": min_train_class >= 2}),
+            ("Support Vector Machine", svm_clf, {"kernel": "rbf", "C": 2.0, "probability": True}),
             ("KNN", KNeighborsClassifier(n_neighbors=min(5, max(1, len(X_train)))), {"n_neighbors": min(5, max(1, len(X_train)))}),
-            ("MLP Neural Network", MLPClassifier(hidden_layer_sizes=(64, 32), max_iter=150, random_state=42, early_stopping=True), {"hidden_layers": "(64, 32)"}),
-            ("CatBoost", HistGradientBoostingClassifier(max_iter=80, random_state=42), {"max_iter": 80}),
+            ("MLP Neural Network", MLPClassifier(hidden_layer_sizes=(64, 32), max_iter=100, random_state=42, early_stopping=True), {"hidden_layers": "(64, 32)"}),
+            ("CatBoost", HistGradientBoostingClassifier(max_iter=50, random_state=42), {"max_iter": 50}),
         ]
         if HAS_XGB:
-            classifiers.append(("XGBoost", xgb.XGBClassifier(n_estimators=100, max_depth=5, learning_rate=0.06, random_state=42, eval_metric="logloss", n_jobs=1), {"n_estimators": 100, "max_depth": 5}))
+            classifiers.append(("XGBoost", xgb.XGBClassifier(n_estimators=50, max_depth=5, learning_rate=0.08, random_state=42, eval_metric="logloss", n_jobs=1), {"n_estimators": 50, "max_depth": 5}))
         else:
-            classifiers.append(("XGBoost", GradientBoostingClassifier(n_estimators=90, max_depth=5, random_state=42), {"n_estimators": 90, "max_depth": 5}))
+            classifiers.append(("XGBoost", GradientBoostingClassifier(n_estimators=50, max_depth=5, random_state=42), {"n_estimators": 50, "max_depth": 5}))
 
         if HAS_LGB:
-            classifiers.append(("LightGBM", lgb.LGBMClassifier(n_estimators=100, max_depth=5, learning_rate=0.06, random_state=42, verbose=-1, n_jobs=1), {"n_estimators": 100, "max_depth": 5}))
+            classifiers.append(("LightGBM", lgb.LGBMClassifier(n_estimators=50, max_depth=5, learning_rate=0.08, random_state=42, verbose=-1, n_jobs=1), {"n_estimators": 50, "max_depth": 5}))
         else:
-            classifiers.append(("LightGBM", HistGradientBoostingClassifier(max_iter=90, random_state=42), {"max_iter": 90}))
+            classifiers.append(("LightGBM", HistGradientBoostingClassifier(max_iter=50, random_state=42), {"max_iter": 50}))
 
-        fast_cv_models = {"Random Forest", "Extra Trees", "Logistic Regression", "Decision Tree", "Naive Bayes", "KNN"}
+        fast_cv_models = {"Random Forest", "Extra Trees", "Logistic Regression", "Decision Tree", "Naive Bayes"}
 
         for name, model, params in classifiers:
             t0 = time.time()
@@ -391,8 +385,8 @@ def run_automl_pipeline(df: pd.DataFrame, target_col: Optional[str] = None, user
 
                 cv_f1 = f1
                 try:
-                    n_splits = min(3, int(min(counts)))
-                    if n_splits >= 2 and len(X) <= 2000 and name in fast_cv_models:
+                    n_splits = min(2, int(min(counts)))
+                    if n_splits >= 2 and len(X) <= 800 and name in fast_cv_models:
                         cv_pipe = make_pipeline(StandardScaler(), model)
                         cv_scores = cross_val_score(cv_pipe, X, y, cv=n_splits, scoring="f1_weighted")
                         cv_f1 = float(np.mean(cv_scores))
@@ -575,7 +569,7 @@ def generate_batch_predictions(
         raise ValueError("Dataset requires at least 2 rows to generate predictions.")
 
     total_rows = len(clean_df)
-    train_df = _sample_for_ml(clean_df, max_rows=1500)
+    train_df = _sample_for_ml(clean_df, max_rows=800)
     inspect_df = clean_df.head(max_rows) if max_rows > 0 else clean_df
 
     problem_type, target = _resolve_ml_task(train_df, user_problem_type or "Auto", target_col)
@@ -590,7 +584,7 @@ def generate_batch_predictions(
     feature_cols = [str(c) for c in clean_df.columns if str(c) != str(target)]
 
     if problem_type == "Regression" and y_train is not None:
-        model = RandomForestRegressor(n_estimators=60, max_depth=10, random_state=42, n_jobs=1)
+        model = RandomForestRegressor(n_estimators=30, max_depth=8, random_state=42, n_jobs=1)
         model.fit(X_train_scaled, y_train)
         preds = model.predict(X_pred_scaled)
         actual_vals = [clean_val(v) for v in inspect_df[target].tolist()]
@@ -601,7 +595,7 @@ def generate_batch_predictions(
             y_enc = label_enc.fit_transform(y_train.astype(str))
         else:
             y_enc = np.asarray(y_train, dtype=int)
-        model = RandomForestClassifier(n_estimators=60, max_depth=10, random_state=42, n_jobs=1)
+        model = RandomForestClassifier(n_estimators=30, max_depth=8, random_state=42, n_jobs=1)
         model.fit(X_train_scaled, y_enc)
         preds = model.predict(X_pred_scaled)
         actual_vals = [clean_val(v) for v in inspect_df[target].tolist()]

@@ -61,7 +61,7 @@ export function DeepLearningSection({ profile }: DeepLearningSectionProps) {
   const [selectedArch, setSelectedArch] = useState<string>("TabularResNet");
 
   // Hyperparameters
-  const [epochs, setEpochs] = useState<number>(35);
+  const [epochs, setEpochs] = useState<number>(20);
   const [hiddenDim, setHiddenDim] = useState<number>(64);
   const [learningRate, setLearningRate] = useState<number>(0.005);
   const [dropout, setDropout] = useState<number>(0.15);
@@ -140,7 +140,7 @@ export function DeepLearningSection({ profile }: DeepLearningSectionProps) {
   });
 
   const handleResetDefaults = () => {
-    setEpochs(35);
+    setEpochs(20);
     setHiddenDim(64);
     setLearningRate(0.005);
     setDropout(0.15);
