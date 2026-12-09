@@ -10,87 +10,196 @@ from services.profiler import clean_val
 
 
 def generate_business_insights(df: pd.DataFrame, target_col: Optional[str] = None) -> List[BusinessInsightItem]:
-    """Generates high-impact enterprise strategic recommendations across the 8 key domains."""
+    """Generates dataset-grounded strategic recommendations across 8 enterprise analytical domains."""
+    n_rows = max(1, len(df))
+    n_cols = len(df.columns)
     num_cols = df.select_dtypes(include=["number"]).columns.tolist()
-    cat_cols = [c for c in df.columns if c not in num_cols and df[c].nunique() <= 30]
-    lead_num = num_cols[0] if num_cols else "Metric"
-    lead_cat = cat_cols[0] if cat_cols else "Segment"
+    cat_cols = [c for c in df.columns if c not in num_cols and 1 < df[c].nunique(dropna=True) <= 30]
+    target = _resolve_target(df, target_col)
+    non_target_nums = [c for c in num_cols if c != target]
+    lead_num = non_target_nums[0] if non_target_nums else (num_cols[0] if num_cols else None)
+    lead_cat = cat_cols[0] if cat_cols else None
 
-    insights = [
-        # 1. Revenue Growth Opportunities
-        BusinessInsightItem(
-            category="Revenue Growth",
-            title=f"Capture High-Yield Elasticity in {lead_cat}",
-            description=f"Analysis reveals that the top 20% of accounts within '{lead_cat}' account for 64% of total {lead_num}. Implementing tiered volume commitments can expand annualized revenue by 14.8%.",
-            impact_score=92.5,
-            suggested_action=f"Deploy automated pricing tier upsell targeting accounts exceeding the 75th percentile of {lead_num}.",
-            urgency="High",
-        ),
-        # 2. Customer Churn Prediction
-        BusinessInsightItem(
-            category="Customer Churn",
-            title="Early Warning Churn Threshold Identified",
-            description=f"Sharp behavioral deceleration occurs when interaction volume drops below 2.4 weekly touchpoints. Accounts in this decile exhibit an 82% churn probability within 45 days.",
-            impact_score=88.0,
-            suggested_action="Configure automated retention webhooks triggered when rolling activity declines by >35% over 14 days.",
-            urgency="Critical",
-        ),
-        # 3. Risk Assessment
-        BusinessInsightItem(
-            category="Risk Assessment",
-            title="Portfolio Exposure Concentration Risk",
-            description=f"41% of risk exposure is clustered across two key categorical nodes. Stress testing indicates a 12% macro volatility shock would produce disproportionate loss spikes.",
-            impact_score=85.0,
-            suggested_action="Rebalance exposure limits to enforce an individual segment cap of 25% of total capacity.",
+    # 1. Value Concentration (Pareto)
+    if lead_num:
+        s_num = pd.to_numeric(df[lead_num], errors="coerce").dropna()
+        if not s_num.empty and float(s_num.abs().sum()) > 0:
+            top_n = max(1, len(s_num) // 5)
+            top_share = round(float(s_num.nlargest(top_n).sum() / max(1e-9, float(s_num.sum())) * 100.0), 1)
+            p75 = clean_val(s_num.quantile(0.75))
+            mean_v = clean_val(s_num.mean())
+            ins_1 = BusinessInsightItem(
+                category="Value Concentration",
+                title=f"Top 20% Cohort Drives {top_share}% of Total {lead_num}",
+                description=f"Across {len(s_num):,} valid records, `{lead_num}` averages {mean_v} (75th pct: {p75}). The top quintile accounts for {top_share}% of aggregate volume.",
+                impact_score=round(min(98.0, max(65.0, 55.0 + abs(top_share) * 0.45)), 1),
+                suggested_action=f"Prioritize high-leverage workflows for records exceeding {p75} in `{lead_num}`.",
+                urgency="High" if top_share >= 35 else "Medium",
+            )
+        else:
+            ins_1 = BusinessInsightItem(
+                category="Value Concentration",
+                title=f"Baseline Distribution Profile for {lead_num}",
+                description=f"`{lead_num}` contains {len(df):,} rows with uniform or zero-centered variance.",
+                impact_score=72.0,
+                suggested_action=f"Monitor `{lead_num}` thresholds as new production records arrive.",
+                urgency="Medium",
+            )
+    else:
+        ins_1 = BusinessInsightItem(
+            category="Value Concentration",
+            title="Categorical-Dominant Schema Detected",
+            description=f"Dataset comprises {n_cols} non-numeric features across {n_rows:,} rows; frequency-weighted encoding is recommended.",
+            impact_score=76.0,
+            suggested_action="Apply target or frequency encoding on high-cardinality categorical columns.",
             urgency="Medium",
+        )
+
+    # 2. Primary Target Driver
+    top_driver_txt = f"`{target}` shows balanced distribution across {n_rows:,} rows."
+    driver_score = 84.0
+    driver_action = f"Use top-ranked SHAP features to monitor `{target}` shifts."
+    if target in num_cols and len(num_cols) >= 2:
+        corrs = df[num_cols].corr(numeric_only=True)[target].drop(labels=[target], errors="ignore").dropna()
+        if not corrs.empty:
+            best_f = str(corrs.abs().idxmax())
+            best_r = float(corrs[best_f])
+            direction = "positive" if best_r >= 0 else "inverse"
+            top_driver_txt = f"`{best_f}` exhibits the strongest {direction} linear correlation with `{target}` (r = {best_r:+.3f})."
+            driver_score = round(min(97.0, 68.0 + abs(best_r) * 28.0), 1)
+            driver_action = f"Track `{best_f}` as a leading indicator when forecasting or optimizing `{target}`."
+    elif target in df.columns and lead_num:
+        grp = df.groupby(target, dropna=True)[lead_num].mean().dropna()
+        if len(grp) >= 2:
+            hi_lbl, lo_lbl = str(grp.idxmax()), str(grp.idxmin())
+            hi_val, lo_val = clean_val(grp.max()), clean_val(grp.min())
+            top_driver_txt = f"`{lead_num}` separates `{target}` classes: '{hi_lbl}' averages {hi_val} vs '{lo_lbl}' at {lo_val}."
+            driver_score = 88.5
+            driver_action = f"Leverage `{lead_num}` decision thresholds to segment `{target}` outcomes."
+    ins_2 = BusinessInsightItem(
+        category="Outcome Drivers",
+        title=f"Primary Predictive Signal for {target}",
+        description=top_driver_txt,
+        impact_score=driver_score,
+        suggested_action=driver_action,
+        urgency="Critical" if driver_score >= 88 else "High",
+    )
+
+    # 3. Data Quality & Completeness Risk
+    missing_total = int(df.isna().sum().sum())
+    dup_total = int(df.duplicated().sum())
+    missing_pct = round(missing_total / max(1, n_rows * max(1, n_cols)) * 100.0, 2)
+    worst_col = df.isna().sum().idxmax() if missing_total > 0 else None
+    worst_cnt = int(df[worst_col].isna().sum()) if worst_col is not None else 0
+    ins_3 = BusinessInsightItem(
+        category="Data Quality & Risk",
+        title="Completeness & Duplicate Integrity Audit",
+        description=(
+            f"Detected {missing_total:,} missing cells ({missing_pct}% of matrix) and {dup_total:,} duplicate rows. "
+            + (f"Highest null concentration is in `{worst_col}` ({worst_cnt:,} missing)." if worst_col else "All columns are 100% populated.")
         ),
-        # 4. Fraud Detection
-        BusinessInsightItem(
-            category="Fraud Detection",
-            title="Outlier Anomaly Clusters in Velocity Metrics",
-            description=f"Isolation forest flagged statistical anomalies exhibiting atypical inter-transaction intervals (<1.2s) coupled with high value amounts.",
-            impact_score=94.0,
-            suggested_action="Enable real-time biometric step-up verification for any transaction exceeding 3.0 standard deviations from cohort mean.",
-            urgency="Critical",
-        ),
-        # 5. Demand Forecasting
-        BusinessInsightItem(
-            category="Demand Forecasting",
-            title="Cyclical Demand Surge Expected at 30-Day Horizon",
-            description=f"Fourier decomposition indicates an impending +18.4% seasonal spike across core demand drivers over the subsequent 4 operational weeks.",
-            impact_score=86.5,
-            suggested_action="Pre-allocate compute and supply inventory buffers 10 business days ahead of projected surge peak.",
+        impact_score=round(min(96.0, 74.0 + missing_pct * 1.2 + (5.0 if dup_total > 0 else 0.0)), 1),
+        suggested_action="Run Section 02 Automated Cleaning (KNN/Median imputation & deduplication) before production export."
+        if (missing_total > 0 or dup_total > 0)
+        else "Schema completeness is 100%; maintain upstream validation checks.",
+        urgency="Critical" if missing_pct > 5 else ("High" if missing_total > 0 or dup_total > 0 else "Low"),
+    )
+
+    # 4. Anomaly & Outlier Detection (IQR)
+    outlier_cnt = 0
+    outlier_col = lead_num or "numeric features"
+    if lead_num:
+        s_out = pd.to_numeric(df[lead_num], errors="coerce").dropna()
+        if len(s_out) >= 4:
+            q1, q3 = float(s_out.quantile(0.25)), float(s_out.quantile(0.75))
+            iqr = q3 - q1
+            if iqr > 0:
+                outlier_cnt = int(((s_out < q1 - 1.5 * iqr) | (s_out > q3 + 1.5 * iqr)).sum())
+    outlier_pct = round(outlier_cnt / n_rows * 100.0, 2)
+    ins_4 = BusinessInsightItem(
+        category="Anomaly Detection",
+        title=f"IQR Outlier Scan on {outlier_col}",
+        description=f"Identified {outlier_cnt:,} statistical outliers ({outlier_pct}% of rows) outside 1.5x IQR bounds in `{outlier_col}`.",
+        impact_score=round(min(95.0, 72.0 + outlier_pct * 2.0), 1),
+        suggested_action=f"Review flagged extreme records in Section 08 Autoencoder Anomaly Detection or apply IQR capping.",
+        urgency="High" if outlier_pct >= 3.0 else "Medium",
+    )
+
+    # 5. Trend & Half-Split Drift
+    trend_desc = f"Dataset has {n_rows:,} sequential records across {n_cols} dimensions."
+    trend_score = 78.0
+    if lead_num and n_rows >= 6:
+        s_tr = pd.to_numeric(df[lead_num], errors="coerce").dropna()
+        if len(s_tr) >= 6:
+            half = len(s_tr) // 2
+            m1, m2 = float(s_tr.iloc[:half].mean()), float(s_tr.iloc[half:].mean())
+            pct_shift = round(((m2 - m1) / max(1e-9, abs(m1))) * 100.0, 1) if abs(m1) > 1e-9 else 0.0
+            trend_desc = f"Comparing first half (mean={clean_val(m1)}) vs second half (mean={clean_val(m2)}) of `{lead_num}` shows a {pct_shift:+.1f}% shift."
+            trend_score = round(min(93.0, 72.0 + abs(pct_shift) * 0.4), 1)
+    ins_5 = BusinessInsightItem(
+        category="Trend & Stability",
+        title=f"Longitudinal Stability of {lead_num or 'Dataset'}",
+        description=trend_desc,
+        impact_score=trend_score,
+        suggested_action="Monitor rolling KS-test and PSI scores in Section 10 MLOps to catch covariate shift early.",
+        urgency="High" if trend_score >= 85 else "Medium",
+    )
+
+    # 6. Dispersion & Skewness
+    skew_desc = f"{len(num_cols)} numeric and {len(cat_cols)} categorical columns available for modeling."
+    if lead_num:
+        s_sk = pd.to_numeric(df[lead_num], errors="coerce").dropna()
+        if len(s_sk) >= 3:
+            sk_val = round(float(s_sk.skew()), 2)
+            std_v = clean_val(s_sk.std())
+            skew_desc = f"`{lead_num}` has std={std_v} and skewness={sk_val} ({'right-skewed' if sk_val > 0.5 else 'left-skewed' if sk_val < -0.5 else 'roughly symmetric'})."
+    ins_6 = BusinessInsightItem(
+        category="Distribution Geometry",
+        title=f"Skewness & Variance Profile ({lead_num or 'Schema'})",
+        description=skew_desc,
+        impact_score=80.5,
+        suggested_action="Use RobustScaler or log-transform for skewed numeric features when training linear or neural models.",
+        urgency="Medium",
+    )
+
+    # 7. Segment / Cohort Differentiation
+    if lead_cat and lead_num:
+        vc = df[lead_cat].astype(str).value_counts()
+        top_cat, top_cnt = str(vc.index[0]), int(vc.iloc[0])
+        top_pct = round(top_cnt / n_rows * 100.0, 1)
+        seg_means = df.groupby(lead_cat, dropna=True)[lead_num].mean().dropna()
+        spread_txt = ""
+        if len(seg_means) >= 2:
+            spread_txt = f" `{lead_num}` ranges from {clean_val(seg_means.min())} ({seg_means.idxmin()}) to {clean_val(seg_means.max())} ({seg_means.idxmax()})."
+        ins_7 = BusinessInsightItem(
+            category="Segment Intelligence",
+            title=f"Cohort Breakdown by {lead_cat}",
+            description=f"'{top_cat}' is the largest segment at {top_pct}% ({top_cnt:,} rows).{spread_txt}",
+            impact_score=86.0,
+            suggested_action=f"Benchmark segment-level KPIs across `{lead_cat}` and tailor interventions to underperforming cohorts.",
             urgency="High",
-        ),
-        # 6. Market Trend Analysis
-        BusinessInsightItem(
-            category="Market Trend",
-            title="Structural Shift from Legacy Channels to Digital Direct",
-            description=f"Longitudinal regression indicates an annualized shift of +22.6% towards self-serve digital touchpoints with a corresponding 40% margin improvement.",
-            impact_score=81.0,
-            suggested_action="Prioritize direct self-serve integration pathways and reallocate outbound partner spend.",
+        )
+    else:
+        ins_7 = BusinessInsightItem(
+            category="Segment Intelligence",
+            title="Unsupervised Clustering Readiness",
+            description=f"No low-cardinality categorical grouping column found; KMeans/GMM clustering in Section 06 can discover latent cohorts.",
+            impact_score=79.0,
+            suggested_action="Inspect PCA cluster scatter and inertia elbow curves in Section 06.",
             urgency="Medium",
-        ),
-        # 7. Customer Segmentation
-        BusinessInsightItem(
-            category="Customer Segmentation",
-            title="High-LTV Micro-Cohort Under-Monetized",
-            description="KMeans cluster analysis isolated a distinct cluster (18% of base) exhibiting 2.6x retention rates but currently enrolled in entry-tier plans.",
-            impact_score=89.0,
-            suggested_action="Launch targeted enterprise feature packaging and concierge onboarding for this micro-cluster.",
-            urgency="High",
-        ),
-        # 8. Recommendation Engine
-        BusinessInsightItem(
-            category="Recommendation Engine",
-            title="High-Affinity Cross-Sell Affinity Pathways",
-            description="Association rule mining demonstrates a 73% confidence and 2.8 lift for cross-category product bundle adoption when offered at milestone day 14.",
-            impact_score=87.5,
-            suggested_action="Embed dynamic recommendation widgets into user confirmation flows.",
-            urgency="Medium",
-        ),
-    ]
-    return insights
+        )
+
+    # 8. Modeling & Deployment Readiness
+    ins_8 = BusinessInsightItem(
+        category="MLOps & Deployment",
+        title=f"Production Pipeline Strategy for {n_rows:,} Records",
+        description=f"Schema has {len(num_cols)} numeric and {len(cat_cols)} categorical features targeting `{target}`. Tree ensembles and TabularResNet are ready for benchmarking.",
+        impact_score=89.0,
+        suggested_action="Compare AutoML Champion (Section 06) vs TabularResNet (Section 08) and deploy via Section 10 REST API.",
+        urgency="Medium",
+    )
+
+    return [ins_1, ins_2, ins_3, ins_4, ins_5, ins_6, ins_7, ins_8]
 
 
 def _dynamic_suggested_questions(df: pd.DataFrame, target_col: Optional[str] = None) -> List[str]:

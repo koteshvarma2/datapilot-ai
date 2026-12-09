@@ -1,5 +1,6 @@
 import hashlib
 import os
+import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -124,6 +125,7 @@ class TabularAutoencoder(nn.Module):
 
 _DEEP_LEARNING_CACHE: Dict[str, Dict[str, Any]] = {}
 _TRAINED_ARTIFACTS_CACHE: Dict[str, Dict[str, Any]] = {}
+_DL_LOCK = threading.Lock()
 
 
 def _set_deterministic_seed(seed: int = 42) -> None:
@@ -631,13 +633,14 @@ def run_tabular_deep_learning(
     effective_prob, ml_target = _resolve_ml_task(df, detected_prob, target_col or auto_target)
 
     cfg_key = _config_cache_key(ds_id, ml_target, safe_epochs, safe_hidden, safe_lr, safe_dropout)
-    if not force_retrain and ds_id in _DEEP_LEARNING_CACHE and _DEEP_LEARNING_CACHE[ds_id].get("_cfg_key") == cfg_key:
-        cached = dict(_DEEP_LEARNING_CACHE[ds_id])
-        cached.pop("_cfg_key", None)
-        return cached
+    with _DL_LOCK:
+        if not force_retrain and ds_id in _DEEP_LEARNING_CACHE and _DEEP_LEARNING_CACHE[ds_id].get("_cfg_key") == cfg_key:
+            cached = dict(_DEEP_LEARNING_CACHE[ds_id])
+            cached.pop("_cfg_key", None)
+            return cached
 
     _set_deterministic_seed(42)
-    df_dl = df.sample(n=3000, random_state=42).reset_index(drop=True) if len(df) > 3000 else df
+    df_dl = df.sample(n=1500, random_state=42).reset_index(drop=True) if len(df) > 1500 else df
     X_raw, y_raw, feature_names, label_enc, prep_meta = _prepare_tabular_features(df_dl, ml_target)
 
     # Handle unsupervised / single-column datasets cleanly by projecting self-supervised target
@@ -840,21 +843,22 @@ def run_tabular_deep_learning(
         "created_at": pd.Timestamp.now().isoformat(),
     }
 
-    _DEEP_LEARNING_CACHE[ds_id] = {**payload, "_cfg_key": cfg_key}
-    _TRAINED_ARTIFACTS_CACHE[ds_id] = {
-        "mlp_model": mlp_model,
-        "resnet_model": resnet_model,
-        "ae_model": ae_model,
-        "x_scaler": x_scaler,
-        "encoding_spec": prep_meta["encoding_spec"],
-        "feature_names": feature_names,
-        "problem_type": problem_type,
-        "target_column": target_name,
-        "y_mean": y_mean,
-        "y_std": y_std,
-        "class_labels": class_labels,
-        "ae_threshold": anomaly_payload["threshold"],
-    }
+    with _DL_LOCK:
+        _DEEP_LEARNING_CACHE[ds_id] = {**payload, "_cfg_key": cfg_key}
+        _TRAINED_ARTIFACTS_CACHE[ds_id] = {
+            "mlp_model": mlp_model,
+            "resnet_model": resnet_model,
+            "ae_model": ae_model,
+            "x_scaler": x_scaler,
+            "encoding_spec": prep_meta["encoding_spec"],
+            "feature_names": feature_names,
+            "problem_type": problem_type,
+            "target_column": target_name,
+            "y_mean": y_mean,
+            "y_std": y_std,
+            "class_labels": class_labels,
+            "ae_threshold": anomaly_payload["threshold"],
+        }
     return payload
 
 

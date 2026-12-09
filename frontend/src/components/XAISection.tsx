@@ -315,15 +315,33 @@ export function XAISection({ profile }: XAISectionProps) {
               </div>
 
               <div className="h-64">
-                <ResponsiveContainer width="100%" height="100%">
-                  <LineChart data={xaiData.partial_dependence}>
-                    <CartesianGrid stroke={gridStroke} />
-                    <XAxis dataKey="grid_value" type="number" domain={["dataMin", "dataMax"]} tick={{ fill: tickFill, fontSize: 10 }} />
-                    <YAxis tick={{ fill: tickFill, fontSize: 10 }} />
-                    <Tooltip {...tooltipProps} />
-                    <Line type="monotone" dataKey="average_pdp" name="Average PDP" stroke={primaryAccent} strokeWidth={3} dot={true} />
-                  </LineChart>
-                </ResponsiveContainer>
+                {xaiData.partial_dependence.length > 0 ? (
+                  <ResponsiveContainer width="100%" height="100%">
+                    <LineChart
+                      data={xaiData.partial_dependence.map((pt: any, i: number) => ({
+                        ...pt,
+                        instance_1: xaiData.ice_curves?.[i]?.instance_1,
+                        instance_2: xaiData.ice_curves?.[i]?.instance_2,
+                      }))}
+                    >
+                      <CartesianGrid stroke={gridStroke} />
+                      <XAxis dataKey="grid_value" type="number" domain={["dataMin", "dataMax"]} tick={{ fill: tickFill, fontSize: 10 }} />
+                      <YAxis tick={{ fill: tickFill, fontSize: 10 }} />
+                      <Tooltip {...tooltipProps} />
+                      <Line type="monotone" dataKey="average_pdp" name="Average PDP" stroke={primaryAccent} strokeWidth={3} dot={true} />
+                      {xaiData.ice_curves?.length > 0 && (
+                        <>
+                          <Line type="monotone" dataKey="instance_1" name="ICE Instance #1" stroke={secondaryAccent} strokeWidth={1.5} strokeDasharray="4 4" dot={false} />
+                          <Line type="monotone" dataKey="instance_2" name="ICE Instance #2" stroke={negativeAccent} strokeWidth={1.5} strokeDasharray="4 4" dot={false} />
+                        </>
+                      )}
+                    </LineChart>
+                  </ResponsiveContainer>
+                ) : (
+                  <div className="flex h-full items-center justify-center font-mono text-xs text-slate-500">
+                    Dataset requires at least 10 rows with numeric features for Partial Dependence curves.
+                  </div>
+                )}
               </div>
             </div>
           )}

@@ -72,6 +72,7 @@ export function AutoMLSection({ profile }: AutoMLSectionProps) {
     mutationFn: () => apiPost<AutoMLRun>("/automl/run", { dataset_id: profile.id, problem_type: profile.detected_problem_type }),
     onSuccess: (data) => {
       queryClient.setQueryData(["automl-run", profile.id], data);
+      queryClient.invalidateQueries({ queryKey: ["automl-predictions", profile.id] });
       setSelectedModel(null);
       toast.success("AutoML Run Completed!", {
         description: `Trained ${data.leaderboard.length} models. Champion: ${data.best_model}`,

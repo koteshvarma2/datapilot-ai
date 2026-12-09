@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 import io
 from typing import Any, Dict, List, Optional
 from xml.sax.saxutils import escape
@@ -328,11 +329,21 @@ def _append_visualizations_story(
             continue
         story.append(Paragraph(cat_heading, ctx["h2"]))
 
+        chart_items = list(cat_charts.items())
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            rendered_pngs = list(
+                pool.map(
+                    lambda item: render_viz_chart_png(
+                        item[0], item[1] if isinstance(item[1], dict) else {}
+                    ),
+                    chart_items,
+                )
+            )
+
         chart_cells: List[List[Any]] = []
-        for idx, (chart_id, chart_payload) in enumerate(cat_charts.items(), start=1):
+        for idx, ((chart_id, chart_payload), png_bytes) in enumerate(zip(chart_items, rendered_pngs), start=1):
             title = chart_payload.get("title", chart_id) if isinstance(chart_payload, dict) else chart_id
             finding = _summarize_chart_payload(chart_id, chart_payload)
-            png_bytes = render_viz_chart_png(chart_id, chart_payload if isinstance(chart_payload, dict) else {})
             img_flow = _bytes_png_flowable(png_bytes, max_width=246.0, max_height=144.0)
             cell_content: List[Any] = [
                 Paragraph(f"<b>{idx}. {_safe(title, 60)}</b>", ctx["cell"]),
@@ -723,22 +734,24 @@ def generate_enterprise_pdf_report(
         story.append(_styled_table(p_rows, [260, 144, 144], slate_dark, center_cols=[1, 2]))
 
     waterfall = (xai_data.get("shap") or {}).get("waterfall_sample") or {}
-    if waterfall.get("contributions"):
+    waterfall_items = waterfall.get("features") or waterfall.get("contributions") or []
+    if waterfall_items:
+        pred_out = waterfall.get("prediction_value", waterfall.get("prediction"))
         story.append(
             Paragraph(
                 f"Sample Waterfall Breakdown: Base Expected Value = <b>{_safe(waterfall.get('base_value'))}</b> -> "
-                f"Predicted Output = <b>{_safe(waterfall.get('prediction'))}</b>",
+                f"Predicted Output = <b>{_safe(pred_out)}</b>",
                 h2_style,
             )
         )
         w_rows = [hdr_row(["Feature Driver", "SHAP Contribution", "Running Value"])]
-        for step in waterfall["contributions"]:
+        for step in waterfall_items:
             contrib = float(step.get("contribution", 0))
             sign = "+" if contrib >= 0 else ""
             w_rows.append([
                 _cell(step.get("feature"), cell_style),
                 _cell(f"{sign}{contrib:.4f}", cell_style),
-                _cell(step.get("cumulative"), cell_style),
+                _cell(step.get("running_total", step.get("cumulative")), cell_style),
             ])
         story.append(_styled_table(w_rows, [240, 154, 154], primary_color, center_cols=[1, 2]))
 

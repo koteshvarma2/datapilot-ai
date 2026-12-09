@@ -9,17 +9,20 @@ os.environ.setdefault("MPLCONFIGDIR", os.path.join(tempfile.gettempdir(), "datap
 import matplotlib
 
 matplotlib.use("Agg")
-import matplotlib.pyplot as plt
+from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.figure import Figure
+from matplotlib.patches import Rectangle
 import numpy as np
 
 
 PALETTE = ["#0891b2", "#6366f1", "#10b981", "#f59e0b", "#ec4899", "#8b5cf6", "#14b8a6", "#f97316"]
 
 
-def _fig_to_png_bytes(fig: Any) -> bytes:
+def _fig_to_png_bytes(fig: Figure) -> bytes:
     buf = io.BytesIO()
-    fig.savefig(buf, format="png", dpi=105, bbox_inches="tight", facecolor="#ffffff")
-    plt.close(fig)
+    FigureCanvasAgg(fig)
+    fig.savefig(buf, format="png", dpi=80, bbox_inches="tight", facecolor="#ffffff")
+    fig.clear()
     buf.seek(0)
     return buf.getvalue()
 
@@ -52,7 +55,8 @@ def render_viz_chart_png(chart_id: str, chart_obj: Dict[str, Any]) -> Optional[b
         return None
 
     title = textwrap.fill(str(chart_obj.get("title", chart_id)), width=50, break_long_words=False)
-    fig, ax = plt.subplots(figsize=(4.4, 2.55))
+    fig = Figure(figsize=(4.4, 2.55))
+    ax = fig.add_subplot(111)
 
     try:
         # 1. Five-number summary Box Plot
@@ -88,7 +92,7 @@ def render_viz_chart_png(chart_id: str, chart_obj: Dict[str, Any]) -> Optional[b
             cols = [str(c) for c in chart_obj.get("columns") or []]
             mat = np.array(chart_obj.get("matrix") or [], dtype=float)
             if mat.size == 0:
-                plt.close(fig)
+                fig.clear()
                 return None
             im = ax.imshow(mat, cmap="coolwarm", vmin=-1.0, vmax=1.0, aspect="auto")
             ax.set_xticks(range(len(cols)))
@@ -115,7 +119,7 @@ def render_viz_chart_png(chart_id: str, chart_obj: Dict[str, Any]) -> Optional[b
                     rows_mat.append([float(r.get(f_orig, 0.0)) for f_orig in (chart_obj.get("features") or [])])
             mat = np.array(rows_mat, dtype=float)
             if mat.size == 0:
-                plt.close(fig)
+                fig.clear()
                 return None
             vmax = max(1.0, float(np.max(np.abs(mat))))
             im = ax.imshow(mat, cmap="viridis", vmin=-vmax, vmax=vmax, aspect="auto")
@@ -222,7 +226,7 @@ def render_viz_chart_png(chart_id: str, chart_obj: Dict[str, Any]) -> Optional[b
                 x0 = (idx % 2) * 0.5 + 0.02
                 y0 = 0.53 if idx < 2 and n > 2 else (0.06 if n > 2 else 0.22)
                 h_box = 0.39 if n > 2 else 0.58
-                rect = plt.Rectangle((x0, y0), 0.46, h_box, facecolor="#f8fafc", edgecolor=PALETTE[idx % len(PALETTE)], linewidth=1.6)
+                rect = Rectangle((x0, y0), 0.46, h_box, facecolor="#f8fafc", edgecolor=PALETTE[idx % len(PALETTE)], linewidth=1.6)
                 ax.add_patch(rect)
                 ax.text(x0 + 0.23, y0 + h_box * 0.72, str(k).replace("_", " ").upper()[:24], ha="center", va="center", fontsize=6.2, color="#475569", fontweight="bold")
                 if isinstance(v, float):
@@ -298,13 +302,13 @@ def render_viz_chart_png(chart_id: str, chart_obj: Dict[str, Any]) -> Optional[b
         # 11. Generic List Payloads (`data`)
         data = chart_obj.get("data")
         if not isinstance(data, list) or not data:
-            plt.close(fig)
+            fig.clear()
             return None
 
         # 11a. Radar Polar Chart
         if chart_id == "radar_chart":
-            plt.close(fig)
-            fig = plt.figure(figsize=(4.4, 2.65))
+            fig.clear()
+            fig = Figure(figsize=(4.4, 2.65))
             ax_pol = fig.add_subplot(111, polar=True)
             cats = [_trim_label(d.get("metric", ""), 12) for d in data]
             vals = [float(d.get("score", 0)) for d in data]
@@ -417,7 +421,7 @@ def render_viz_chart_png(chart_id: str, chart_obj: Dict[str, Any]) -> Optional[b
                 x_cur = 0.02
                 for idx, (nm, sz, cnt) in enumerate(items):
                     w = (sz / total_sz) * 0.96
-                    rect = plt.Rectangle((x_cur, 0.08), max(0.06, w - 0.012), 0.84, facecolor=PALETTE[idx % len(PALETTE)], edgecolor="#ffffff", linewidth=1.8, alpha=0.9)
+                    rect = Rectangle((x_cur, 0.08), max(0.06, w - 0.012), 0.84, facecolor=PALETTE[idx % len(PALETTE)], edgecolor="#ffffff", linewidth=1.8, alpha=0.9)
                     ax.add_patch(rect)
                     lbl = _trim_label(nm, 11)
                     sub = f"{sz:,.1f}" + (f"\n(n={cnt})" if cnt is not None else "")
@@ -536,7 +540,7 @@ def render_viz_chart_png(chart_id: str, chart_obj: Dict[str, Any]) -> Optional[b
             x_key = next((k for k in ("midpoint", "index", "step", "point", "x", "period", "value") if k in data[0]), None)
             y_key = next((k for k in ("count", "density", "kde", "percentile", "seasonal_component", "value") if k in data[0] and k != x_key), None)
             if y_key is None:
-                plt.close(fig)
+                fig.clear()
                 return None
             ys = [float(d.get(y_key, 0)) for d in data]
             if x_key and isinstance(data[0].get(x_key), (int, float)):
@@ -552,7 +556,7 @@ def render_viz_chart_png(chart_id: str, chart_obj: Dict[str, Any]) -> Optional[b
             ax.plot(xs, ys, color=clr, linewidth=2.1, marker="o" if chart_id == "frequency_polygon" else None, markersize=3.5)
         return _fig_to_png_bytes(fig)
     except Exception:
-        plt.close(fig)
+        fig.clear()
         return None
 
 
@@ -561,7 +565,8 @@ def render_dl_loss_curve_png(dl_dict: Dict[str, Any]) -> Optional[bytes]:
     curves = dl_dict.get("loss_curves") or []
     if not curves:
         return None
-    fig, ax = plt.subplots(figsize=(5.4, 2.35))
+    fig = Figure(figsize=(5.4, 2.35))
+    ax = fig.add_subplot(111)
     try:
         epochs = [int(pt.get("epoch", idx + 1)) for idx, pt in enumerate(curves)]
         ax.plot(epochs, [float(pt.get("resnet_val_loss", 0.0)) for pt in curves], color="#0891b2", linewidth=2.0, label="TabularResNet Val")
@@ -573,5 +578,5 @@ def render_dl_loss_curve_png(dl_dict: Dict[str, Any]) -> Optional[bytes]:
         ax.legend(fontsize=6.5, loc="best")
         return _fig_to_png_bytes(fig)
     except Exception:
-        plt.close(fig)
+        fig.clear()
         return None

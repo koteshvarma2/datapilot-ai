@@ -1,7 +1,8 @@
+from concurrent.futures import ThreadPoolExecutor
 import json
 import re
 import threading
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, HTTPException, Response
 import pandas as pd
 
@@ -26,7 +27,17 @@ router = APIRouter(prefix="/reports", tags=["reports"])
 _REPORT_CACHE: Dict[str, Dict[str, Any]] = {}
 _PDF_CACHE: Dict[str, bytes] = {}
 _REPORT_LOCK = threading.Lock()
+_DATASET_LOCKS: Dict[str, threading.Lock] = {}
 _MAX_CACHED_REPORTS = 4
+
+
+def _get_dataset_lock(ds_key: str) -> threading.Lock:
+    with _REPORT_LOCK:
+        lock = _DATASET_LOCKS.get(ds_key)
+        if lock is None:
+            lock = threading.Lock()
+            _DATASET_LOCKS[ds_key] = lock
+        return lock
 
 
 def _safe_filename(name: Any) -> str:
@@ -47,103 +58,120 @@ def _assemble_complete_results(
     if cached_results is not None:
         return cached_results
 
-    target_col = profile.get("suggested_target")
+    ds_lock = _get_dataset_lock(ds_key)
+    with ds_lock:
+        with _REPORT_LOCK:
+            cached_results = _REPORT_CACHE.get(ds_key)
+        if cached_results is not None:
+            return cached_results
 
-    # 1. Descriptive Statistics & Hypothesis Testing
-    descriptive_statistics = [s.model_dump() for s in compute_descriptive_stats(df)]
-    hypothesis_tests = [h.model_dump() for h in run_hypothesis_tests(df)]
+        target_col = profile.get("suggested_target")
 
-    # 2. Visualization Suite (reuses shared cache)
-    viz_summary: Dict[str, Any] = {}
-    all_viz: Dict[str, Any] = {}
-    try:
-        all_viz = get_cached_viz_for_df(ds_key, df)
-        for cat in ("basic", "advanced", "business", "timeseries", "geospatial"):
-            cat_dict = all_viz.get(cat, {})
-            if isinstance(cat_dict, dict):
-                titles = [
-                    str(v.get("title", k)) if isinstance(v, dict) else str(k)
-                    for k, v in cat_dict.items()
-                ]
-                viz_summary[cat] = {"count": len(cat_dict), "titles": titles}
-    except Exception:
-        viz_summary = {}
-        all_viz = {}
+        def _compute_stats() -> tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+            return (
+                [s.model_dump() for s in compute_descriptive_stats(df)],
+                [h.model_dump() for h in run_hypothesis_tests(df)],
+            )
 
-    # 3. AutoML Tournament Leaderboard (reuses & populates shared cache)
-    automl_data: Optional[Dict[str, Any]] = None
-    cached_run = get_cached_automl_run(ds_key)
-    if cached_run:
-        automl_data = cached_run.model_dump()
-    else:
-        try:
-            run_res = run_automl_pipeline(df, target_col)
-            cache_automl_run(ds_key, run_res)
-            automl_data = run_res.model_dump()
-        except Exception:
-            automl_data = None
+        def _compute_viz() -> tuple[Dict[str, Any], Dict[str, Any]]:
+            v_sum: Dict[str, Any] = {}
+            v_all: Dict[str, Any] = {}
+            try:
+                v_all = get_cached_viz_for_df(ds_key, df)
+                for cat in ("basic", "advanced", "business", "timeseries", "geospatial"):
+                    cat_dict = v_all.get(cat, {})
+                    if isinstance(cat_dict, dict):
+                        titles = [
+                            str(v.get("title", k)) if isinstance(v, dict) else str(k)
+                            for k, v in cat_dict.items()
+                        ]
+                        v_sum[cat] = {"count": len(cat_dict), "titles": titles}
+            except Exception:
+                return {}, {}
+            return v_sum, v_all
 
-    # 4. Explainable AI (reuses shared cache)
-    explainable_ai: Dict[str, Any] = {}
-    try:
-        explainable_ai = get_cached_xai_for_df(ds_key, df, target_col)
-    except Exception:
-        explainable_ai = {}
+        def _compute_automl() -> Optional[Dict[str, Any]]:
+            cached_run = get_cached_automl_run(ds_key)
+            if cached_run:
+                return cached_run.model_dump()
+            try:
+                run_res = run_automl_pipeline(df, target_col)
+                cache_automl_run(ds_key, run_res)
+                return run_res.model_dump()
+            except Exception:
+                return None
 
-    # 5. PyTorch Tabular Deep Learning Suite & All 8 Strategic Business Insights
-    deep_learning: Dict[str, Any] = {}
-    try:
-        deep_learning = get_cached_tabular_dl(ds_key) or run_tabular_deep_learning(
-            df, dataset_id=ds_key, target_col=target_col
-        )
-    except Exception:
-        deep_learning = {}
-    insights = [i.model_dump() for i in generate_business_insights(df, target_col)]
+        def _compute_xai() -> Dict[str, Any]:
+            try:
+                return get_cached_xai_for_df(ds_key, df, target_col)
+            except Exception:
+                return {}
 
-    # 6. MLOps Drift, Stream & Deployment State
-    drift_report = monitor_data_drift(df).model_dump()
-    stream_status = get_realtime_stream_status().model_dump()
-    deployments = [d.model_dump() for d in get_all_deployments()]
+        def _compute_dl() -> Dict[str, Any]:
+            try:
+                return get_cached_tabular_dl(ds_key) or run_tabular_deep_learning(
+                    df, dataset_id=ds_key, target_col=target_col
+                )
+            except Exception:
+                return {}
 
-    total_rows = len(df)
-    first_5 = [
-        {"_row_num": idx + 1, **{str(k): clean_val(v) for k, v in row.items()}}
-        for idx, row in enumerate(df.head(5).to_dict(orient="records"))
-    ]
-    tail_start = max(5, total_rows - 5)
-    last_5 = (
-        [
-            {"_row_num": tail_start + idx + 1, **{str(k): clean_val(v) for k, v in row.items()}}
-            for idx, row in enumerate(df.iloc[tail_start:].to_dict(orient="records"))
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            f_stats = pool.submit(_compute_stats)
+            f_viz = pool.submit(_compute_viz)
+            f_automl = pool.submit(_compute_automl)
+            f_xai = pool.submit(_compute_xai)
+            f_dl = pool.submit(_compute_dl)
+
+            descriptive_statistics, hypothesis_tests = f_stats.result()
+            viz_summary, all_viz = f_viz.result()
+            automl_data = f_automl.result()
+            explainable_ai = f_xai.result()
+            deep_learning = f_dl.result()
+
+        insights = [i.model_dump() for i in generate_business_insights(df, target_col)]
+        drift_report = monitor_data_drift(df).model_dump()
+        stream_status = get_realtime_stream_status().model_dump()
+        deployments = [d.model_dump() for d in get_all_deployments()]
+
+        total_rows = len(df)
+        first_5 = [
+            {"_row_num": idx + 1, **{str(k): clean_val(v) for k, v in row.items()}}
+            for idx, row in enumerate(df.head(5).to_dict(orient="records"))
         ]
-        if total_rows > 5
-        else []
-    )
+        tail_start = max(5, total_rows - 5)
+        last_5 = (
+            [
+                {"_row_num": tail_start + idx + 1, **{str(k): clean_val(v) for k, v in row.items()}}
+                for idx, row in enumerate(df.iloc[tail_start:].to_dict(orient="records"))
+            ]
+            if total_rows > 5
+            else []
+        )
 
-    assembled = {
-        "generated_at": pd.Timestamp.now().isoformat(),
-        "profile": profile,
-        "preview_first_5": first_5,
-        "preview_last_5": last_5,
-        "descriptive_statistics": descriptive_statistics,
-        "hypothesis_tests": hypothesis_tests,
-        "visualizations_summary": viz_summary,
-        "visualizations_data": all_viz,
-        "automl_data": automl_data,
-        "explainable_ai": explainable_ai,
-        "deep_learning": deep_learning,
-        "insights": insights,
-        "mlops": {
-            "drift_report": drift_report,
-            "stream_status": stream_status,
-            "deployments": deployments,
-        },
-    }
-    with _REPORT_LOCK:
-        while len(_REPORT_CACHE) >= _MAX_CACHED_REPORTS:
-            _REPORT_CACHE.pop(next(iter(_REPORT_CACHE)), None)
-        _REPORT_CACHE[ds_key] = assembled
-    return assembled
+        assembled = {
+            "generated_at": pd.Timestamp.now().isoformat(),
+            "profile": profile,
+            "preview_first_5": first_5,
+            "preview_last_5": last_5,
+            "descriptive_statistics": descriptive_statistics,
+            "hypothesis_tests": hypothesis_tests,
+            "visualizations_summary": viz_summary,
+            "visualizations_data": all_viz,
+            "automl_data": automl_data,
+            "explainable_ai": explainable_ai,
+            "deep_learning": deep_learning,
+            "insights": insights,
+            "mlops": {
+                "drift_report": drift_report,
+                "stream_status": stream_status,
+                "deployments": deployments,
+            },
+        }
+        with _REPORT_LOCK:
+            while len(_REPORT_CACHE) >= _MAX_CACHED_REPORTS:
+                _REPORT_CACHE.pop(next(iter(_REPORT_CACHE)), None)
+            _REPORT_CACHE[ds_key] = assembled
+        return assembled
 
 
 def _get_or_build_pdf(dataset_id: Optional[str]) -> tuple[bytes, Dict[str, Any]]:
@@ -156,17 +184,24 @@ def _get_or_build_pdf(dataset_id: Optional[str]) -> tuple[bytes, Dict[str, Any]]
     if cached_pdf is not None:
         return cached_pdf, profile
 
-    pdf_bytes = generate_enterprise_pdf_report(
-        profile,
-        results["automl_data"],
-        results["insights"],
-        full_results=results,
-    )
-    with _REPORT_LOCK:
-        while len(_PDF_CACHE) >= _MAX_CACHED_REPORTS:
-            _PDF_CACHE.pop(next(iter(_PDF_CACHE)), None)
-        _PDF_CACHE[ds_key] = pdf_bytes
-    return pdf_bytes, profile
+    pdf_lock = _get_dataset_lock(f"pdf::{ds_key}")
+    with pdf_lock:
+        with _REPORT_LOCK:
+            cached_pdf = _PDF_CACHE.get(ds_key)
+        if cached_pdf is not None:
+            return cached_pdf, profile
+
+        pdf_bytes = generate_enterprise_pdf_report(
+            profile,
+            results["automl_data"],
+            results["insights"],
+            full_results=results,
+        )
+        with _REPORT_LOCK:
+            while len(_PDF_CACHE) >= _MAX_CACHED_REPORTS:
+                _PDF_CACHE.pop(next(iter(_PDF_CACHE)), None)
+            _PDF_CACHE[ds_key] = pdf_bytes
+        return pdf_bytes, profile
 
 
 @router.post("/prepare")

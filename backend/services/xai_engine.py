@@ -10,7 +10,7 @@ from services.profiler import clean_val
 
 def compute_xai_explanations(df: pd.DataFrame, target_col: Optional[str] = None) -> Dict[str, Any]:
     """Computes SHAP, LIME, Permutation Importance, PDP, and ICE data structures."""
-    df_xai = df.sample(n=2000, random_state=42).reset_index(drop=True) if len(df) > 2000 else df
+    df_xai = df.sample(n=800, random_state=42).reset_index(drop=True) if len(df) > 800 else df
     X, y, feature_names, _ = prepare_ml_data(df_xai, target_col)
     n_samples, n_features = X.shape
 
@@ -31,7 +31,9 @@ def compute_xai_explanations(df: pd.DataFrame, target_col: Optional[str] = None)
 
     # 1. Permutation Importance
     try:
-        perm = permutation_importance(model, X, y, n_repeats=5, random_state=42)
+        X_perm = X[:400]
+        y_perm = y[:400]
+        perm = permutation_importance(model, X_perm, y_perm, n_repeats=3, random_state=42)
         perm_ranking = [
             {
                 "feature": feature_names[i],
@@ -208,15 +210,32 @@ def compute_xai_explanations(df: pd.DataFrame, target_col: Optional[str] = None)
     if len(top_indices) > 0 and n_samples >= 10:
         lead_idx = top_indices[0]
         try:
-            pdp_res = partial_dependence(model, X, [lead_idx], grid_resolution=10, kind="both")
-            grid_vals = pdp_res.get("grid_values", pdp_res.get("values"))[0]
-            avg_pdp = pdp_res["average"][0]
+            X_pdp = X[:250]
+            pdp_res = partial_dependence(model, X_pdp, [lead_idx], grid_resolution=10, kind="both")
+            grid_vals = np.asarray(pdp_res.get("grid_values", pdp_res.get("values"))[0], dtype=float)
+            avg_arr = np.asarray(pdp_res["average"], dtype=float)
+            # Binary / regression: (1, n_grid); multiclass: (n_classes, n_grid)
+            class_idx = 0
+            if avg_arr.ndim == 2 and avg_arr.shape[0] > 1:
+                class_idx = int(np.argmax(np.ptp(avg_arr, axis=1)))
+                avg_pdp = avg_arr[class_idx]
+            else:
+                avg_pdp = avg_arr.reshape(-1)[: len(grid_vals)]
+
             pdp_curves = [
                 {"grid_value": round(float(gv), 3), "average_pdp": round(float(pv), 3)}
                 for gv, pv in zip(grid_vals, avg_pdp)
             ]
-            # Individual conditional curves (first 2 instances)
-            ice_lines = pdp_res["individual"][0]
+
+            ind_raw = np.asarray(pdp_res["individual"], dtype=float)
+            # Binary / regression: (1, n_samples, n_grid); multiclass: (n_classes, n_samples, n_grid)
+            if ind_raw.ndim == 3:
+                ice_lines = ind_raw[class_idx if ind_raw.shape[0] > class_idx else 0]
+            elif ind_raw.ndim == 2:
+                ice_lines = ind_raw
+            else:
+                ice_lines = ind_raw.reshape(1, -1)
+
             ice_curves = [
                 {
                     "grid_value": round(float(grid_vals[j]), 3),

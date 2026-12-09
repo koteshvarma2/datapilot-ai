@@ -1,3 +1,4 @@
+import threading
 import time
 import uuid
 import warnings
@@ -151,17 +152,55 @@ def _resolve_ml_task(df: pd.DataFrame, problem_type: str, target_col: Optional[s
     return ("Classification", target) if 2 <= n_unique <= 25 else ("Clustering", None)
 
 
-def _sample_for_ml(df: pd.DataFrame, max_rows: int = 2500) -> pd.DataFrame:
+def _sample_for_ml(df: pd.DataFrame, max_rows: int = 1500) -> pd.DataFrame:
     if len(df) <= max_rows:
         return df
     return df.sample(n=max_rows, random_state=42).reset_index(drop=True)
+
+
+def _extract_feature_importance(model: Any, feature_names: List[str]) -> List[Dict[str, Any]]:
+    """Extracts normalized feature importance from tree models or linear coefficients."""
+    raw_imp: Optional[np.ndarray] = None
+    if hasattr(model, "feature_importances_"):
+        raw_imp = np.asarray(model.feature_importances_, dtype=float)
+    elif hasattr(model, "coef_"):
+        coef = np.asarray(model.coef_, dtype=float)
+        raw_imp = np.mean(np.abs(coef), axis=0) if coef.ndim > 1 else np.abs(coef)
+
+    if raw_imp is None or len(raw_imp) == 0:
+        return []
+
+    total = float(np.sum(np.abs(raw_imp)))
+    if total > 1e-12:
+        raw_imp = np.abs(raw_imp) / total
+    top_indices = np.argsort(raw_imp)[::-1][:8]
+    return [
+        {"feature": feature_names[idx], "importance": round(float(raw_imp[idx]), 4)}
+        for idx in top_indices
+        if idx < len(feature_names)
+    ]
+
+
+def _encode_aligned_pair(
+    train_df: pd.DataFrame,
+    pred_df: pd.DataFrame,
+    target_col: Optional[str],
+) -> Tuple[np.ndarray, Optional[np.ndarray], np.ndarray, Optional[LabelEncoder]]:
+    """Encodes train and prediction slices with identical one-hot columns so scalers never mismatch."""
+    combined = pd.concat([train_df, pred_df], axis=0, ignore_index=True)
+    X_all, y_all, _, le = prepare_ml_data(combined, target_col)
+    n_train = len(train_df)
+    X_train = X_all[:n_train]
+    X_pred = X_all[n_train:]
+    y_train = y_all[:n_train] if y_all is not None else None
+    return X_train, y_train, X_pred, le
 
 
 def run_automl_pipeline(df: pd.DataFrame, target_col: Optional[str] = None, user_problem_type: Optional[str] = None) -> AutoMLRun:
     if df is None or df.empty or len(df) < 2:
         raise ValueError("Dataset requires at least 2 rows to run AutoML.")
 
-    ml_df = _sample_for_ml(df, max_rows=2500)
+    ml_df = _sample_for_ml(df, max_rows=1500)
     detected_prob, auto_target, _ = detect_problem_type(ml_df)
     requested_prob = user_problem_type or detected_prob
     effective_prob, ml_target = _resolve_ml_task(ml_df, requested_prob, target_col or auto_target)
@@ -255,11 +294,15 @@ def run_automl_pipeline(df: pd.DataFrame, target_col: Optional[str] = None, user
             pts = [{"actual": clean_val(y_test[i]), "predicted": clean_val(test_preds[i]), "residual": clean_val(y_test[i] - test_preds[i])} for i in range(min(40, len(y_test)))]
             eval_visuals["actual_vs_predicted"] = pts
 
-            # Feature importances
-            if hasattr(best_m, "feature_importances_"):
-                importances = best_m.feature_importances_
-                top_indices = np.argsort(importances)[::-1][:8]
-                top_features = [{"feature": feature_names[idx], "importance": round(float(importances[idx]), 4)} for idx in top_indices if idx < len(feature_names)]
+            # Feature importances (with fallback to linear coefs or best tree model)
+            top_features = _extract_feature_importance(best_m, feature_names)
+            if not top_features:
+                for cand in leaderboard:
+                    cand_m = next((m for n, m, _ in regressors if n == cand.model_name), None)
+                    if cand_m is not None:
+                        top_features = _extract_feature_importance(cand_m, feature_names)
+                        if top_features:
+                            break
 
     # ==========================================
     # CLASSIFICATION PIPELINE (13 Models)
@@ -297,7 +340,7 @@ def run_automl_pipeline(df: pd.DataFrame, target_col: Optional[str] = None, user
             ("Naive Bayes", GaussianNB(), {"var_smoothing": 1e-9}),
             ("Support Vector Machine", svm_clf, {"kernel": "rbf", "C": 2.0, "calibrated": min_train_class >= 2}),
             ("KNN", KNeighborsClassifier(n_neighbors=min(5, max(1, len(X_train)))), {"n_neighbors": min(5, max(1, len(X_train)))}),
-            ("MLP Neural Network", MLPClassifier(hidden_layer_sizes=(64, 32), max_iter=350, random_state=42, early_stopping=True), {"hidden_layers": "(64, 32)"}),
+            ("MLP Neural Network", MLPClassifier(hidden_layer_sizes=(64, 32), max_iter=150, random_state=42, early_stopping=True), {"hidden_layers": "(64, 32)"}),
             ("CatBoost", HistGradientBoostingClassifier(max_iter=80, random_state=42), {"max_iter": 80}),
         ]
         if HAS_XGB:
@@ -413,10 +456,14 @@ def run_automl_pipeline(df: pd.DataFrame, target_col: Optional[str] = None, user
                     gain = (df_eval["cum_actual"] / total_pos * 100).tolist()
                     eval_visuals["gain_curve"] = [{"decile": f"{int((i+1)/len(gain)*100)}%", "gain": round(float(g), 1)} for i, g in enumerate(gain[::max(1, len(gain)//10)])]
 
-                if hasattr(best_m, "feature_importances_"):
-                    importances = best_m.feature_importances_
-                    top_indices = np.argsort(importances)[::-1][:8]
-                    top_features = [{"feature": feature_names[idx], "importance": round(float(importances[idx]), 4)} for idx in top_indices if idx < len(feature_names)]
+                top_features = _extract_feature_importance(best_m, feature_names)
+                if not top_features:
+                    for cand in leaderboard:
+                        cand_m = next((m for n, m, _ in classifiers if n == cand.model_name), None)
+                        if cand_m is not None:
+                            top_features = _extract_feature_importance(cand_m, feature_names)
+                            if top_features:
+                                break
             except Exception:
                 pass
 
@@ -424,8 +471,8 @@ def run_automl_pipeline(df: pd.DataFrame, target_col: Optional[str] = None, user
     # CLUSTERING PIPELINE (6 Models)
     # ==========================================
     else:
-        if len(X) > 1200:
-            idx = np.linspace(0, len(X) - 1, 1200, dtype=int)
+        if len(X) > 400:
+            idx = np.linspace(0, len(X) - 1, 400, dtype=int)
             X = X[idx]
         X = np.nan_to_num(StandardScaler().fit_transform(X), nan=0.0, posinf=0.0, neginf=0.0)
         n_unique_rows = max(2, len(np.unique(X, axis=0)))
@@ -528,15 +575,14 @@ def generate_batch_predictions(
         raise ValueError("Dataset requires at least 2 rows to generate predictions.")
 
     total_rows = len(clean_df)
-    train_df = _sample_for_ml(clean_df, max_rows=2500)
+    train_df = _sample_for_ml(clean_df, max_rows=1500)
     inspect_df = clean_df.head(max_rows) if max_rows > 0 else clean_df
 
     problem_type, target = _resolve_ml_task(train_df, user_problem_type or "Auto", target_col)
     if problem_type == "Time Series Forecasting":
         problem_type = "Regression"
 
-    X_train_raw, y_train, _, label_enc = prepare_ml_data(train_df, target)
-    X_pred_raw, _, _, _ = prepare_ml_data(inspect_df, target)
+    X_train_raw, y_train, X_pred_raw, label_enc = _encode_aligned_pair(train_df, inspect_df, target)
     scaler = StandardScaler()
     X_train_scaled = np.nan_to_num(scaler.fit_transform(X_train_raw), nan=0.0, posinf=0.0, neginf=0.0)
     X_pred_scaled = np.nan_to_num(scaler.transform(X_pred_raw), nan=0.0, posinf=0.0, neginf=0.0)

@@ -1,3 +1,4 @@
+import threading
 from typing import Any, Dict, Optional
 from fastapi import APIRouter, HTTPException
 
@@ -8,19 +9,22 @@ from services.xai_engine import compute_xai_explanations
 
 router = APIRouter(prefix="/explainability", tags=["explainability"])
 _XAI_CACHE: Dict[str, Dict[str, Any]] = {}
+_XAI_LOCK = threading.Lock()
 
 
 def get_cached_xai_for_df(
     dataset_id: Optional[str], df: Any, target_column: Optional[str] = None
 ) -> Dict[str, Any]:
     ds_key = f"{dataset_id or df.attrs.get('id', 'active')}::{target_column or ''}"
-    if ds_key in _XAI_CACHE:
-        return _XAI_CACHE[ds_key]
+    with _XAI_LOCK:
+        if ds_key in _XAI_CACHE:
+            return _XAI_CACHE[ds_key]
 
     res = compute_xai_explanations(df, target_column)
-    while len(_XAI_CACHE) >= 8:
-        _XAI_CACHE.pop(next(iter(_XAI_CACHE)), None)
-    _XAI_CACHE[ds_key] = res
+    with _XAI_LOCK:
+        while len(_XAI_CACHE) >= 8:
+            _XAI_CACHE.pop(next(iter(_XAI_CACHE)), None)
+        _XAI_CACHE[ds_key] = res
     return res
 
 

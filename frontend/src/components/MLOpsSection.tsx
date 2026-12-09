@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { useQuery, useMutation } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   RefreshCw,
   Server,
@@ -10,15 +10,37 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
 import { apiGet, apiPost } from "@/lib/api";
-import type { DatasetProfile, ModelDeploymentInfo, ModelMonitoringReport, RealtimeStreamStatus } from "@/types/analytics";
+import type { AutoMLRun, DatasetProfile, ModelDeploymentInfo, ModelMonitoringReport, RealtimeStreamStatus } from "@/types/analytics";
 
 interface MLOpsSectionProps {
   profile: DatasetProfile;
 }
 
+function buildSamplePayload(profile: DatasetProfile): string {
+  const row = profile.preview?.[0];
+  const featureCols = profile.column_profiles
+    .map((c) => c.name)
+    .filter((name) => name !== profile.suggested_target)
+    .slice(0, 6);
+  if (row && featureCols.length > 0) {
+    const sample: Record<string, unknown> = {};
+    for (const col of featureCols) {
+      sample[col] = row[col] ?? 0;
+    }
+    return JSON.stringify(sample, null, 2);
+  }
+  return '{\n  "feature_1": 42.5,\n  "feature_2": 18.2,\n  "feature_3": 0.88\n}';
+}
+
 export function MLOpsSection({ profile }: MLOpsSectionProps) {
-  const [testPayload, setTestPayload] = useState('{\n  "feature_1": 42.5,\n  "feature_2": 18.2,\n  "feature_3": 0.88\n}');
+  const queryClient = useQueryClient();
+  const [testPayload, setTestPayload] = useState(() => buildSamplePayload(profile));
   const [predictResult, setPredictResult] = useState<any>(null);
+
+  useEffect(() => {
+    setTestPayload(buildSamplePayload(profile));
+    setPredictResult(null);
+  }, [profile.id]);
 
   const { data: deployments, refetch: refetchDeployments } = useQuery({
     queryKey: ["mlops-deployments"],
@@ -40,12 +62,19 @@ export function MLOpsSection({ profile }: MLOpsSectionProps) {
   });
 
   const deployMutation = useMutation({
-    mutationFn: () =>
-      apiPost<ModelDeploymentInfo>("/mlops/deploy", {
-        model_name: "XGBoost Regressor / Classifier",
+    mutationFn: () => {
+      const cachedRun = queryClient.getQueryData<AutoMLRun>(["automl-run", profile.id]);
+      const modelName = cachedRun?.best_model || "AutoML Champion (Random Forest / XGBoost)";
+      const featureNames = profile.column_profiles
+        .map((c) => c.name)
+        .filter((name) => name !== profile.suggested_target)
+        .slice(0, 6);
+      return apiPost<ModelDeploymentInfo>("/mlops/deploy", {
+        model_name: modelName,
         dataset_name: profile.name,
-        feature_names: profile.column_profiles.slice(0, 6).map((c) => c.name),
-      }),
+        feature_names: featureNames,
+      });
+    },
     onSuccess: (dep) => {
       toast.success("Model Registered & Deployed to Production!", {
         description: `Endpoint active at ${dep.endpoint_url} (Version ${dep.version})`,
@@ -63,7 +92,10 @@ export function MLOpsSection({ profile }: MLOpsSectionProps) {
         throw new Error("Invalid JSON in inference test box");
       }
       const deploymentId = activeDeployment?.deployment_id || "dep-prod-1";
-      return apiPost<any>(`/mlops/predict/${deploymentId}`, { features: parsed });
+      return apiPost<any>(`/mlops/predict/${deploymentId}`, {
+        features: parsed,
+        dataset_id: profile.id,
+      });
     },
     onSuccess: (res) => {
       setPredictResult(res);

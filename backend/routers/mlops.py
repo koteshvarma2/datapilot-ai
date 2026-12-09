@@ -8,6 +8,7 @@ from services.mlops_engine import (
     get_all_deployments,
     get_realtime_stream_status,
     monitor_data_drift,
+    predict_with_dataset_model,
     record_deployment_call,
     register_production_model,
 )
@@ -23,6 +24,7 @@ class DeployModelRequest(BaseModel):
 
 class PredictRequest(BaseModel):
     features: Dict[str, Any]
+    dataset_id: Optional[str] = None
 
 
 @router.get("/deployments", response_model=List[ModelDeploymentInfo])
@@ -38,6 +40,19 @@ async def deploy_model(req: DeployModelRequest) -> ModelDeploymentInfo:
 @router.post("/predict/{deployment_id}")
 async def live_prediction(deployment_id: str, payload: PredictRequest) -> Dict[str, Any]:
     dep = record_deployment_call(deployment_id)
+    df = get_dataframe(payload.dataset_id)
+    if df is not None:
+        res = predict_with_dataset_model(df, payload.features)
+        return {
+            "deployment_id": deployment_id,
+            "prediction": res["prediction"],
+            "confidence_score": res["confidence_score"],
+            "latency_ms": res["latency_ms"],
+            "target_column": res["target_column"],
+            "model_version": dep.version if dep else "v1.2.0-rc1",
+            "status": "SUCCESS",
+        }
+
     feat_vals = list(payload.features.values())
     numeric_sum = sum(float(v) for v in feat_vals if isinstance(v, (int, float)))
     prob = round(1.0 / (1.0 + np.exp(-0.01 * (numeric_sum - 100))), 4) if feat_vals else 0.842

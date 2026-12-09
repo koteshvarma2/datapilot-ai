@@ -1,3 +1,4 @@
+import threading
 from typing import Any, Dict, Optional
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
@@ -18,6 +19,7 @@ class AutoMLRequest(BaseModel):
 _AUTOML_RUNS: Dict[str, AutoMLRun] = {}
 _LATEST_AUTOML_RUN: Optional[AutoMLRun] = None
 _MAX_AUTOML_RUNS = 8
+_AUTOML_LOCK = threading.Lock()
 
 
 def cache_automl_run(dataset_id: Optional[str], run_res: AutoMLRun) -> None:
@@ -64,13 +66,17 @@ def get_latest_automl_run(dataset_id: Optional[str] = None) -> AutoMLRun:
     if cached is not None:
         return cached
 
-    df = get_dataframe(dataset_id)
-    if df is None:
-        raise HTTPException(status_code=404, detail="No active dataset found.")
+    with _AUTOML_LOCK:
+        cached = get_cached_automl_run(dataset_id)
+        if cached is not None:
+            return cached
+        df = get_dataframe(dataset_id)
+        if df is None:
+            raise HTTPException(status_code=404, detail="No active dataset found.")
 
-    run_res = run_automl_pipeline(df)
-    cache_automl_run(dataset_id, run_res)
-    return run_res
+        run_res = run_automl_pipeline(df)
+        cache_automl_run(dataset_id, run_res)
+        return run_res
 
 
 @router.get("/predictions")
