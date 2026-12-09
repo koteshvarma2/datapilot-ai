@@ -1,11 +1,14 @@
 import json
 import re
+import threading
 from typing import Any, Dict, Optional
 from fastapi import APIRouter, HTTPException, Response
 import pandas as pd
 
 from lib.dataset_store import get_dataframe, get_profile
-from routers.automl import get_cached_automl_run
+from routers.automl import cache_automl_run, get_cached_automl_run
+from routers.explainability import get_cached_xai_for_df
+from routers.visualizations import get_cached_viz_for_df
 from services.automl_engine import run_automl_pipeline
 from services.copilot_engine import generate_business_insights
 from services.deep_learning import get_cached_tabular_dl, run_tabular_deep_learning
@@ -17,10 +20,13 @@ from services.mlops_engine import (
 from services.pdf_generator import generate_enterprise_pdf_report
 from services.profiler import clean_val
 from services.stats_engine import compute_descriptive_stats, run_hypothesis_tests
-from services.viz_engine import generate_all_visualizations
-from services.xai_engine import compute_xai_explanations
 
 router = APIRouter(prefix="/reports", tags=["reports"])
+
+_REPORT_CACHE: Dict[str, Dict[str, Any]] = {}
+_PDF_CACHE: Dict[str, bytes] = {}
+_REPORT_LOCK = threading.Lock()
+_MAX_CACHED_REPORTS = 4
 
 
 def _safe_filename(name: Any) -> str:
@@ -35,17 +41,23 @@ def _assemble_complete_results(
     if profile is None or df is None:
         raise HTTPException(status_code=404, detail="No active dataset available for report generation.")
 
+    ds_key = str(dataset_id or profile.get("id") or "active-dataset")
+    with _REPORT_LOCK:
+        cached_results = _REPORT_CACHE.get(ds_key)
+    if cached_results is not None:
+        return cached_results
+
     target_col = profile.get("suggested_target")
 
     # 1. Descriptive Statistics & Hypothesis Testing
     descriptive_statistics = [s.model_dump() for s in compute_descriptive_stats(df)]
     hypothesis_tests = [h.model_dump() for h in run_hypothesis_tests(df)]
 
-    # 2. Visualization Suite (Summary + Full Computed Chart Results)
+    # 2. Visualization Suite (reuses shared cache)
     viz_summary: Dict[str, Any] = {}
     all_viz: Dict[str, Any] = {}
     try:
-        all_viz = generate_all_visualizations(df)
+        all_viz = get_cached_viz_for_df(ds_key, df)
         for cat in ("basic", "advanced", "business", "timeseries", "geospatial"):
             cat_dict = all_viz.get(cat, {})
             if isinstance(cat_dict, dict):
@@ -58,26 +70,27 @@ def _assemble_complete_results(
         viz_summary = {}
         all_viz = {}
 
-    # 3. AutoML Tournament Leaderboard
+    # 3. AutoML Tournament Leaderboard (reuses & populates shared cache)
     automl_data: Optional[Dict[str, Any]] = None
-    cached_run = get_cached_automl_run(dataset_id)
+    cached_run = get_cached_automl_run(ds_key)
     if cached_run:
         automl_data = cached_run.model_dump()
     else:
         try:
-            automl_data = run_automl_pipeline(df, target_col).model_dump()
+            run_res = run_automl_pipeline(df, target_col)
+            cache_automl_run(ds_key, run_res)
+            automl_data = run_res.model_dump()
         except Exception:
             automl_data = None
 
-    # 4. Explainable AI (SHAP, Permutation, LIME, PDP/ICE)
+    # 4. Explainable AI (reuses shared cache)
     explainable_ai: Dict[str, Any] = {}
     try:
-        explainable_ai = compute_xai_explanations(df, target_col)
+        explainable_ai = get_cached_xai_for_df(ds_key, df, target_col)
     except Exception:
         explainable_ai = {}
 
     # 5. PyTorch Tabular Deep Learning Suite & All 8 Strategic Business Insights
-    ds_key = dataset_id or str(profile.get("id") or "active-dataset")
     deep_learning: Dict[str, Any] = {}
     try:
         deep_learning = get_cached_tabular_dl(ds_key) or run_tabular_deep_learning(
@@ -107,7 +120,7 @@ def _assemble_complete_results(
         else []
     )
 
-    return {
+    assembled = {
         "generated_at": pd.Timestamp.now().isoformat(),
         "profile": profile,
         "preview_first_5": first_5,
@@ -126,21 +139,50 @@ def _assemble_complete_results(
             "deployments": deployments,
         },
     }
+    with _REPORT_LOCK:
+        while len(_REPORT_CACHE) >= _MAX_CACHED_REPORTS:
+            _REPORT_CACHE.pop(next(iter(_REPORT_CACHE)), None)
+        _REPORT_CACHE[ds_key] = assembled
+    return assembled
 
 
-@router.get("/pdf")
-async def download_pdf_report(dataset_id: Optional[str] = None):
+def _get_or_build_pdf(dataset_id: Optional[str]) -> tuple[bytes, Dict[str, Any]]:
     results = _assemble_complete_results(dataset_id)
     profile = results["profile"]
-    automl_data = results["automl_data"]
-    insights = results["insights"]
+    ds_key = str(dataset_id or profile.get("id") or "active-dataset")
+
+    with _REPORT_LOCK:
+        cached_pdf = _PDF_CACHE.get(ds_key)
+    if cached_pdf is not None:
+        return cached_pdf, profile
 
     pdf_bytes = generate_enterprise_pdf_report(
         profile,
-        automl_data,
-        insights,
+        results["automl_data"],
+        results["insights"],
         full_results=results,
     )
+    with _REPORT_LOCK:
+        while len(_PDF_CACHE) >= _MAX_CACHED_REPORTS:
+            _PDF_CACHE.pop(next(iter(_PDF_CACHE)), None)
+        _PDF_CACHE[ds_key] = pdf_bytes
+    return pdf_bytes, profile
+
+
+@router.post("/prepare")
+def prepare_reports(dataset_id: Optional[str] = None) -> Dict[str, Any]:
+    """Pre-computes and caches the complete results & PDF report off the event loop."""
+    pdf_bytes, profile = _get_or_build_pdf(dataset_id)
+    return {
+        "status": "ready",
+        "dataset_id": profile.get("id"),
+        "pdf_bytes": len(pdf_bytes),
+    }
+
+
+@router.get("/pdf")
+def download_pdf_report(dataset_id: Optional[str] = None):
+    pdf_bytes, profile = _get_or_build_pdf(dataset_id)
 
     safe_name = _safe_filename(profile.get("name"))
     filename = f"DataPilot_Complete_Results_{safe_name}.pdf"
@@ -152,7 +194,7 @@ async def download_pdf_report(dataset_id: Optional[str] = None):
 
 
 @router.get("/json")
-async def download_json_report(dataset_id: Optional[str] = None):
+def download_json_report(dataset_id: Optional[str] = None):
     results = _assemble_complete_results(dataset_id)
     profile = results["profile"]
 

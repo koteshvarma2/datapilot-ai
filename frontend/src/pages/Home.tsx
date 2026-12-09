@@ -190,9 +190,10 @@ export default function Home() {
     typeof window !== "undefined" ? window.innerWidth >= 1024 : true
   );
 
-  // Modals
+  // Modals & download state
   const [sourcesModalOpen, setSourcesModalOpen] = useState(false);
   const [pipelineModalOpen, setPipelineModalOpen] = useState(false);
+  const [downloadingFormat, setDownloadingFormat] = useState<"pdf" | "json" | null>(null);
 
   const toggleSidebar = (next?: boolean) => {
     setSidebarOpen((prev) => (typeof next === "boolean" ? next : !prev));
@@ -258,17 +259,28 @@ export default function Home() {
   const runSample = (kind: string) => analyzeMutation.mutate(kind);
 
   const downloadReport = async (format: "pdf" | "json") => {
+    if (downloadingFormat !== null) return;
     const isPdf = format === "pdf";
+    setDownloadingFormat(format);
     const toastId = toast.loading(isPdf ? "Generating Complete Results PDF…" : "Exporting Complete Results JSON…");
     try {
       const res = await fetch(`/api/reports/${format}?dataset_id=${encodeURIComponent(profile.id)}`);
       if (!res.ok) {
-        const err = await res.json().catch(() => ({ detail: res.statusText }));
+        const err = await res.json().catch(() => null);
+        const reason =
+          (err && typeof err.detail === "string" && err.detail) ||
+          res.statusText ||
+          `HTTP ${res.status} (server timeout or busy)`;
         toast.dismiss(toastId);
-        toast.error(`${format.toUpperCase()} export failed: ${err.detail ?? res.statusText}`);
+        toast.error(`${format.toUpperCase()} export failed: ${reason}`);
         return;
       }
       const blob = await res.blob();
+      if (blob.size === 0) {
+        toast.dismiss(toastId);
+        toast.error(`${format.toUpperCase()} export failed: Empty response received.`);
+        return;
+      }
       const objectUrl = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = objectUrl;
@@ -277,12 +289,14 @@ export default function Home() {
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
-      URL.revokeObjectURL(objectUrl);
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
       toast.dismiss(toastId);
       toast.success(isPdf ? "Complete Results PDF downloaded!" : "Complete Results JSON downloaded!");
     } catch (e: unknown) {
       toast.dismiss(toastId);
       toast.error(`Download error: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setDownloadingFormat(null);
     }
   };
 
@@ -305,11 +319,11 @@ export default function Home() {
       : null;
 
   const [previewPage, setPreviewPage] = useState(0);
-  const [previewPageSize, setPreviewPageSize] = useState(500);
+  const [previewPageSize, setPreviewPageSize] = useState(100);
 
   useEffect(() => {
     setPreviewPage(0);
-    setPreviewPageSize((profile?.rows ?? 0) > 1000 ? 500 : 0);
+    setPreviewPageSize((profile?.rows ?? 0) > 100 ? 100 : 0);
   }, [profile?.id, profile?.rows]);
 
   const effectiveLimit = previewPageSize > 0 ? previewPageSize : (profile?.rows ?? 0) > 2000 ? 500 : 0;
@@ -435,23 +449,25 @@ export default function Home() {
             <Button
               data-testid="header-pdf-report-button"
               onClick={() => downloadReport("pdf")}
+              disabled={downloadingFormat !== null}
               variant="outline"
               title="Download complete one-by-one results PDF"
               className="h-9 border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900/80 dark:text-slate-200 dark:hover:bg-slate-800"
             >
               <Download size={14} className="mr-1.5 text-cyan-700 dark:text-cyan-300" />
-              <span className="hidden md:inline">Export PDF</span>
+              <span className="hidden md:inline">{downloadingFormat === "pdf" ? "Exporting…" : "Export PDF"}</span>
             </Button>
 
             <Button
               data-testid="header-json-report-button"
               onClick={() => downloadReport("json")}
+              disabled={downloadingFormat !== null}
               variant="outline"
               title="Download complete one-by-one results JSON"
               className="h-9 border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900/80 dark:text-slate-200 dark:hover:bg-slate-800"
             >
               <FileJson size={14} className="mr-1.5 text-indigo-600 dark:text-indigo-300" />
-              <span className="hidden xl:inline">Results JSON</span>
+              <span className="hidden xl:inline">{downloadingFormat === "json" ? "Exporting…" : "Results JSON"}</span>
             </Button>
 
             <Button
@@ -1035,7 +1051,9 @@ export default function Home() {
 
       <OneClickPipelineModal
         isOpen={pipelineModalOpen}
+        datasetId={profile.id}
         datasetName={profile.name}
+        isDownloading={downloadingFormat !== null}
         onClose={() => setPipelineModalOpen(false)}
         onComplete={() => toast.success("Autonomous Data Science Pipeline Completed!")}
         onDownloadReport={() => downloadReport("pdf")}

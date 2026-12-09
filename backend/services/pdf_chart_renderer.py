@@ -18,7 +18,7 @@ PALETTE = ["#0891b2", "#6366f1", "#10b981", "#f59e0b", "#ec4899", "#8b5cf6", "#1
 
 def _fig_to_png_bytes(fig: Any) -> bytes:
     buf = io.BytesIO()
-    fig.savefig(buf, format="png", dpi=140, bbox_inches="tight", facecolor="#ffffff")
+    fig.savefig(buf, format="png", dpi=105, bbox_inches="tight", facecolor="#ffffff")
     plt.close(fig)
     buf.seek(0)
     return buf.getvalue()

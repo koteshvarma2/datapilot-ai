@@ -1,3 +1,4 @@
+import asyncio
 from typing import Any, Dict, List, Optional
 import pandas as pd
 from fastapi import APIRouter, HTTPException
@@ -23,15 +24,19 @@ async def run_clean(req: CleanRequest) -> CleanResult:
     df = get_dataframe(req.dataset_id)
     if df is None:
         raise HTTPException(status_code=404, detail="No active dataset found. Please upload or choose a sample dataset first.")
-    
-    cleaned_df, result = clean_dataframe(df, req.options)
-    
-    # Update stored dataframe with cleaned version
+
     target_id = req.dataset_id or "latest"
     old_prof = get_profile(target_id) or {}
     base_name = str(old_prof.get("name", "Dataset"))
     cleaned_name = base_name if base_name.startswith("Cleaned - ") else f"Cleaned - {base_name}"
-    new_prof = profile_dataframe(cleaned_df, cleaned_name, "DataPilot Cleaner", str(old_prof.get("file_type", "CSV")))
+    file_type = str(old_prof.get("file_type", "CSV"))
+
+    def _clean_and_profile():
+        cleaned_df, result = clean_dataframe(df, req.options)
+        new_prof = profile_dataframe(cleaned_df, cleaned_name, "DataPilot Cleaner", file_type)
+        return cleaned_df, result, new_prof
+
+    cleaned_df, result, new_prof = await asyncio.to_thread(_clean_and_profile)
     store_dataframe(new_prof.id, cleaned_df, new_prof.model_dump())
     await db.dataset_profiles.insert_one(new_prof.model_dump())
 

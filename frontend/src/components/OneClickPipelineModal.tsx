@@ -4,7 +4,9 @@ import { Button } from "@/components/ui/button";
 
 interface OneClickPipelineModalProps {
   isOpen: boolean;
+  datasetId?: string;
   datasetName: string;
+  isDownloading?: boolean;
   onClose: () => void;
   onComplete: () => void;
   onDownloadReport: () => void;
@@ -30,7 +32,9 @@ const PIPELINE_STEPS = [
 
 export function OneClickPipelineModal({
   isOpen,
+  datasetId,
   datasetName,
+  isDownloading = false,
   onClose,
   onComplete,
   onDownloadReport,
@@ -48,6 +52,12 @@ export function OneClickPipelineModal({
       return;
     }
 
+    const controller = new AbortController();
+    const qs = datasetId ? `?dataset_id=${encodeURIComponent(datasetId)}` : "";
+    fetch(`/api/reports/prepare${qs}`, { method: "POST", signal: controller.signal }).catch(() => {
+      // Ignore abort or transient pre-warm failures; download endpoint computes on demand.
+    });
+
     const interval = setInterval(() => {
       setCurrentStep((prev) => {
         if (prev < PIPELINE_STEPS.length) {
@@ -58,8 +68,11 @@ export function OneClickPipelineModal({
       });
     }, 450);
 
-    return () => clearInterval(interval);
-  }, [isOpen]);
+    return () => {
+      clearInterval(interval);
+      controller.abort();
+    };
+  }, [isOpen, datasetId]);
 
   useEffect(() => {
     if (isOpen && currentStep >= PIPELINE_STEPS.length && !isFinished) {
@@ -168,15 +181,22 @@ export function OneClickPipelineModal({
                 <Button
                   data-testid="pipeline-download-report-button"
                   onClick={onDownloadReport}
+                  disabled={isDownloading}
                   variant="outline"
                   className="border-slate-300 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
                 >
-                  <FileBarChart size={14} className="mr-1.5 text-cyan-700 dark:text-cyan-300" /> Download PDF Report
+                  {isDownloading ? (
+                    <Loader2 size={14} className="mr-1.5 animate-spin text-cyan-700 dark:text-cyan-300" />
+                  ) : (
+                    <FileBarChart size={14} className="mr-1.5 text-cyan-700 dark:text-cyan-300" />
+                  )}
+                  Download PDF Report
                 </Button>
                 {onDownloadJsonReport && (
                   <Button
                     data-testid="pipeline-download-json-button"
                     onClick={onDownloadJsonReport}
+                    disabled={isDownloading}
                     variant="outline"
                     className="border-slate-300 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
                   >

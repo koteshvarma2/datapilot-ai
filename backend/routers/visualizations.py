@@ -7,16 +7,20 @@ router = APIRouter(prefix="/visualizations", tags=["visualizations"])
 _VIZ_CACHE: Dict[str, Dict[str, Any]] = {}
 
 
+def get_cached_viz_for_df(dataset_id: Optional[str], df: Any) -> Dict[str, Any]:
+    ds_key = str(dataset_id or df.attrs.get("id", "active"))
+    if ds_key not in _VIZ_CACHE:
+        while len(_VIZ_CACHE) >= 8:
+            _VIZ_CACHE.pop(next(iter(_VIZ_CACHE)), None)
+        _VIZ_CACHE[ds_key] = generate_all_visualizations(df)
+    return _VIZ_CACHE[ds_key]
+
+
 def _get_cached_viz(dataset_id: Optional[str]) -> Dict[str, Any]:
     df = get_dataframe(dataset_id)
     if df is None:
         raise HTTPException(status_code=404, detail="No active dataset found.")
-    ds_key = str(dataset_id or df.attrs.get("id", "active"))
-    if ds_key not in _VIZ_CACHE:
-        if len(_VIZ_CACHE) > 16:
-            _VIZ_CACHE.clear()
-        _VIZ_CACHE[ds_key] = generate_all_visualizations(df)
-    return _VIZ_CACHE[ds_key]
+    return get_cached_viz_for_df(dataset_id, df)
 
 
 @router.get("/all")

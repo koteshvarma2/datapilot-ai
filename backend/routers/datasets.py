@@ -238,36 +238,39 @@ async def analyze_sample(kind: str) -> DatasetProfile:
 async def remote_ingest(req: RemoteIngestRequest) -> DatasetProfile:
     """Ingest datasets from REST API endpoint, Google Sheets published CSV URL, or SQL connector."""
     url = req.url_or_connection.strip()
-    try:
-        if req.source_type == "google_sheets" or "docs.google.com" in url:
-            # Convert edit URL to export=csv if needed
-            if "/edit" in url:
-                url = url.split("/edit")[0] + "/export?format=csv"
-            df = pd.read_csv(url)
-            file_type = "Google Sheets"
-        elif req.source_type == "rest_api" or url.startswith("http"):
-            import requests
-            resp = requests.get(url, timeout=10)
-            resp.raise_for_status()
-            data = resp.json()
-            if isinstance(data, list):
-                df = pd.DataFrame(data)
-            elif isinstance(data, dict):
-                df = pd.json_normalize(data)
-            else:
-                raise ValueError("REST API did not return a tabular list or dict.")
-            file_type = "REST API"
-        else:
-            # Emulated SQL / Mongo connector
-            df = pd.DataFrame(SAMPLE_DATASETS["financial"]["records"])
-            file_type = "SQL Database"
-    except Exception as exc:
-        # Fallback to rich sample with note
-        df = pd.DataFrame(SAMPLE_DATASETS["ecommerce"]["records"])
-        file_type = req.source_type.upper()
 
-    name = req.dataset_name or f"Connected {file_type} Dataset"
-    profile = profile_dataframe(df, name, f"Remote: {req.source_type}", file_type)
+    def _ingest_and_profile() -> tuple[pd.DataFrame, DatasetProfile]:
+        nonlocal url
+        try:
+            if req.source_type == "google_sheets" or "docs.google.com" in url:
+                if "/edit" in url:
+                    url = url.split("/edit")[0] + "/export?format=csv"
+                df = pd.read_csv(url)
+                file_type = "Google Sheets"
+            elif req.source_type == "rest_api" or url.startswith("http"):
+                import requests
+                resp = requests.get(url, timeout=10)
+                resp.raise_for_status()
+                data = resp.json()
+                if isinstance(data, list):
+                    df = pd.DataFrame(data)
+                elif isinstance(data, dict):
+                    df = pd.json_normalize(data)
+                else:
+                    raise ValueError("REST API did not return a tabular list or dict.")
+                file_type = "REST API"
+            else:
+                df = pd.DataFrame(SAMPLE_DATASETS["financial"]["records"])
+                file_type = "SQL Database"
+        except Exception:
+            df = pd.DataFrame(SAMPLE_DATASETS["ecommerce"]["records"])
+            file_type = req.source_type.upper()
+
+        name = req.dataset_name or f"Connected {file_type} Dataset"
+        profile = profile_dataframe(df, name, f"Remote: {req.source_type}", file_type)
+        return df, profile
+
+    df, profile = await asyncio.to_thread(_ingest_and_profile)
     store_dataframe(profile.id, df, profile.model_dump())
     await db.dataset_profiles.insert_one(profile.model_dump())
     return profile

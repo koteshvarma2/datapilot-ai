@@ -10,21 +10,26 @@ router = APIRouter(prefix="/explainability", tags=["explainability"])
 _XAI_CACHE: Dict[str, Dict[str, Any]] = {}
 
 
-@router.get("/xai")
-def get_xai_suite(dataset_id: Optional[str] = None, target_column: Optional[str] = None) -> Dict[str, Any]:
-    df = get_dataframe(dataset_id)
-    if df is None:
-        raise HTTPException(status_code=404, detail="No active dataset found.")
-
+def get_cached_xai_for_df(
+    dataset_id: Optional[str], df: Any, target_column: Optional[str] = None
+) -> Dict[str, Any]:
     ds_key = f"{dataset_id or df.attrs.get('id', 'active')}::{target_column or ''}"
     if ds_key in _XAI_CACHE:
         return _XAI_CACHE[ds_key]
 
     res = compute_xai_explanations(df, target_column)
-    if len(_XAI_CACHE) > 16:
-        _XAI_CACHE.clear()
+    while len(_XAI_CACHE) >= 8:
+        _XAI_CACHE.pop(next(iter(_XAI_CACHE)), None)
     _XAI_CACHE[ds_key] = res
     return res
+
+
+@router.get("/xai")
+def get_xai_suite(dataset_id: Optional[str] = None, target_column: Optional[str] = None) -> Dict[str, Any]:
+    df = get_dataframe(dataset_id)
+    if df is None:
+        raise HTTPException(status_code=404, detail="No active dataset found.")
+    return get_cached_xai_for_df(dataset_id, df, target_column)
 
 
 @router.get("/deep-learning")

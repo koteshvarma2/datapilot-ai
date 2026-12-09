@@ -36,7 +36,7 @@ export function MLOpsSection({ profile }: MLOpsSectionProps) {
   const { data: streamStatus } = useQuery({
     queryKey: ["mlops-stream"],
     queryFn: () => apiGet<RealtimeStreamStatus>("/mlops/stream"),
-    refetchInterval: 3000,
+    refetchInterval: 10000,
   });
 
   const deployMutation = useMutation({

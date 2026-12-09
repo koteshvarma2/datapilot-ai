@@ -7,6 +7,7 @@ os.environ.setdefault("PYTHONWARNINGS", "ignore::UserWarning")
 from fastapi import FastAPI, APIRouter
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
+from starlette.middleware.gzip import GZipMiddleware
 import logging
 from pathlib import Path
 from pydantic import BaseModel, Field
@@ -25,12 +26,26 @@ from routers.reports import router as reports_router
 from routers.mlops import router as mlops_router
 
 from lib.db import db, ensure_indexes
-from lib.dataset_store import store_dataframe
+from lib.dataset_store import register_default_loader, store_dataframe
 from services.profiler import profile_dataframe
 import pandas as pd
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / ".env")
+
+
+def _seed_default_healthcare() -> None:
+    if "healthcare" in SAMPLE_DATASETS:
+        spec = SAMPLE_DATASETS["healthcare"]
+        df = pd.DataFrame(spec["records"])
+        df.attrs["id"] = "preview-healthcare-cohort"
+        df.attrs["name"] = spec["name"]
+        profile = profile_dataframe(df, spec["name"], "Default Clinical Workspace", "CSV")
+        profile.id = "preview-healthcare-cohort"
+        store_dataframe("preview-healthcare-cohort", df, profile.model_dump())
+
+
+register_default_loader(_seed_default_healthcare)
 
 
 @asynccontextmanager
@@ -39,17 +54,8 @@ async def lifespan(app: FastAPI):
     # Seed default healthcare workspace dataset in a background thread so the
     # server becomes ready immediately without blocking on profiling I/O.
     import asyncio
-    def _seed():
-        if "healthcare" in SAMPLE_DATASETS:
-            spec = SAMPLE_DATASETS["healthcare"]
-            df = pd.DataFrame(spec["records"])
-            df.attrs["id"] = "preview-healthcare-cohort"
-            df.attrs["name"] = spec["name"]
-            profile = profile_dataframe(df, spec["name"], "Default Clinical Workspace", "CSV")
-            profile.id = "preview-healthcare-cohort"
-            store_dataframe("preview-healthcare-cohort", df, profile.model_dump())
-    loop = asyncio.get_event_loop()
-    loop.run_in_executor(None, _seed)
+    loop = asyncio.get_running_loop()
+    loop.run_in_executor(None, _seed_default_healthcare)
     yield
 
 
@@ -117,6 +123,7 @@ async def get_status_checks():
     return [StatusCheck(**s) for s in status_checks]
 
 
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 app.add_middleware(
     CORSMiddleware,
     allow_credentials=True,
@@ -144,5 +151,13 @@ if FRONTEND_DIST.exists():
     async def serve_spa(full_path: str):
         candidate = (FRONTEND_DIST / full_path).resolve()
         if full_path and candidate.is_file() and str(candidate).startswith(str(FRONTEND_DIST.resolve())):
-            return FileResponse(str(candidate))
-        return FileResponse(str(FRONTEND_DIST / "index.html"))
+            headers = (
+                {"Cache-Control": "public, max-age=31536000, immutable"}
+                if full_path.startswith("assets/")
+                else None
+            )
+            return FileResponse(str(candidate), headers=headers)
+        return FileResponse(
+            str(FRONTEND_DIST / "index.html"),
+            headers={"Cache-Control": "no-cache"},
+        )
